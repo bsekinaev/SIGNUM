@@ -1,5 +1,5 @@
 import json
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 import pytest
@@ -75,12 +75,12 @@ def beat(
 
 def active(engine: Engine) -> set[str]:
     with engine.connect() as conn:
-        return {
-            str(category)
-            for category in conn.execute(
-                text("SELECT category FROM incidents WHERE state='OPEN'")
-            ).scalars()
-        }
+        categories: Sequence[object] = (
+            conn.execute(text("SELECT category FROM incidents WHERE state='OPEN'"))
+            .scalars()
+            .all()
+        )
+        return {str(category) for category in categories}
 
 
 def test_distinct_failures_and_recovery(lab: tuple[Engine, AdmissionStore, Clock, str]) -> None:
