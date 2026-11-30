@@ -5,6 +5,7 @@ import secrets
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from typing import Self
 
 from sqlalchemy import Connection, Engine, RowMapping, text
 from sqlalchemy.exc import SQLAlchemyError
@@ -142,7 +143,7 @@ class AdmissionStore:
         self.clock = clock
 
     @classmethod
-    def activate(cls, engine: Engine, clock: Clock = monotonic_ms) -> AdmissionStore:
+    def activate(cls, engine: Engine, clock: Clock = monotonic_ms) -> Self:
         epoch = new_epoch()
         with _writer(engine) as conn:
             now = clock()
@@ -226,7 +227,8 @@ class AdmissionStore:
     def revoke(self, gateway_id: str) -> None:
         with _writer(self.engine) as conn:
             now = self._now(conn)
-            if _row(conn, "SELECT gateway_id FROM gateways WHERE gateway_id=:id", id=gateway_id) is None:
+            row = _row(conn, "SELECT gateway_id FROM gateways WHERE gateway_id=:id", id=gateway_id)
+            if row is None:
                 raise ValueError("unknown gateway")
             _execute(
                 conn,

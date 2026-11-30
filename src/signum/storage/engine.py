@@ -5,7 +5,7 @@ from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Engine, URL, create_engine, event
+from sqlalchemy import URL, Engine, create_engine, event
 
 BUSY_TIMEOUT_MS = 1000
 
@@ -42,9 +42,7 @@ def migrate(engine: Engine) -> None:
         conn.exec_driver_sql("BEGIN IMMEDIATE")
         try:
             cfg = Config()
-            cfg.set_main_option(
-                "script_location", str(Path(__file__).with_name("migrations"))
-            )
+            cfg.set_main_option("script_location", str(Path(__file__).with_name("migrations")))
             cfg.attributes["connection"] = conn
             command.upgrade(cfg, "head")
             conn.commit()

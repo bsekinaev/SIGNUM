@@ -31,13 +31,6 @@ jobs:
           enable-cache: false
       - name: Require committed lock
         run: git ls-files --error-unmatch uv.lock
-      - name: Resolve candidate dependency lock (bootstrap only)
-        shell: bash
-        run: |
-          uv lock --python 3.13
-          if [ "${{ runner.os }}" = Linux ]; then
-            python -c "import base64,pathlib,textwrap; b=base64.b64encode(pathlib.Path('uv.lock').read_bytes()).decode(); print('LOCK_START'); print('\n'.join('LOCK64:'+s for s in textwrap.wrap(b,500))); print('LOCK_END')"
-          fi
       - name: Validate lock
         run: uv lock --check
       - name: Install locked environment
@@ -52,8 +45,6 @@ jobs:
         run: uv run --locked pytest -q --cov=signum --cov-report=term-missing
       - name: CLI smoke
         run: uv run --locked signum check-config
-      - name: Require unchanged committed lock
-        run: git diff --exit-code -- uv.lock
 
   native-contract:
     name: CUDY-compatible ucode contract smoke
