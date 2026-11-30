@@ -120,12 +120,14 @@ def _transition(
             now=now,
             id=incident_id,
         )
-        # No worker exists in this slice. Only unsent intents may be coalesced.
+        # Never overwrite an in-flight or accepted attempt.
         execute(
             conn,
             """
-            UPDATE notification_outbox SET state='COALESCED',reason='OBSOLETE_OPEN'
-            WHERE state='QUEUED' AND event_id IN (
+            UPDATE notification_outbox SET state='COALESCED',reason='OBSOLETE_OPEN',
+                schedule_epoch=NULL,due_ms=NULL,delay_ms=NULL
+            WHERE (state IN ('QUEUED','RETRY') OR (state='UNKNOWN' AND due_ms IS NOT NULL))
+            AND event_id IN (
                 SELECT event_id FROM incident_events WHERE incident_id=:id AND kind='OPEN'
             )
             """,
@@ -168,8 +170,10 @@ def revoke_gateway(conn: Connection, gateway_id: str) -> None:
     execute(
         conn,
         """
-        UPDATE notification_outbox SET state='COALESCED',reason='DISABLED_GATEWAY'
-        WHERE state='QUEUED' AND event_id IN (
+        UPDATE notification_outbox SET state='COALESCED',reason='DISABLED_GATEWAY',
+            schedule_epoch=NULL,due_ms=NULL,delay_ms=NULL
+        WHERE (state IN ('QUEUED','RETRY') OR (state='UNKNOWN' AND due_ms IS NOT NULL))
+        AND event_id IN (
             SELECT e.event_id FROM incident_events e JOIN incidents i USING(incident_id)
             WHERE i.gateway_id=:gateway
         )
