@@ -115,9 +115,7 @@ def test_restart_preserves_episode(
     clock.now += 30_000
     replacement.ingest(token, beat(replacement, token, sid, 2))
     with engine.connect() as conn:
-        result = conn.execute(
-            text("SELECT state,opened_epoch,closed_epoch FROM incidents")
-        ).one()
+        result = conn.execute(text("SELECT state,opened_epoch,closed_epoch FROM incidents")).one()
         assert result == ("RECOVERED", store.epoch, replacement.epoch)
         assert conn.execute(text("SELECT count(*) FROM incident_events")).scalar_one() == 2
 
@@ -162,11 +160,17 @@ def test_migration_historical_episodes(tmp_path: Path) -> None:
         migrate(engine)
         with engine.connect() as conn:
             assert conn.execute(text("SELECT count(*) FROM incidents")).scalar_one() == 2
-            assert conn.execute(
-                text("SELECT count(*) FROM notification_outbox WHERE state='COALESCED'")
-            ).scalar_one() == 4
-            assert conn.execute(
-                text("SELECT count(*) FROM notification_outbox WHERE state='QUEUED'")
-            ).scalar_one() == 2
+            assert (
+                conn.execute(
+                    text("SELECT count(*) FROM notification_outbox WHERE state='COALESCED'")
+                ).scalar_one()
+                == 4
+            )
+            assert (
+                conn.execute(
+                    text("SELECT count(*) FROM notification_outbox WHERE state='QUEUED'")
+                ).scalar_one()
+                == 2
+            )
     finally:
         engine.dispose()
