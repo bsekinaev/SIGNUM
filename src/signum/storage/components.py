@@ -65,9 +65,7 @@ def _advance(
         id=gateway,
         category=category,
     )
-    if prior is not None and (
-        prior["direction"] != direction or int(prior["expires_ms"]) <= now
-    ):
+    if prior is not None and (prior["direction"] != direction or int(prior["expires_ms"]) <= now):
         _clear(conn, gateway, category)
         prior = None
     if not fresh:
@@ -107,9 +105,7 @@ def _advance(
     )
 
 
-def _ordered(
-    conn: Connection, message: Heartbeat, component: str, new: bool
-) -> bool:
+def _ordered(conn: Connection, message: Heartbeat, component: str, new: bool) -> bool:
     observation = getattr(message.observations, component)
     if not new or not isinstance(observation, KnownObservation):
         return False
