@@ -6,6 +6,8 @@ from pathlib import Path
 import pytest
 from sqlalchemy import Engine, text
 
+from signum.protocol.admission import token_digest
+from signum.protocol.models import ProtocolError
 from signum.storage.delivery import LEASE_MS, DeliveryQueue, Lease, Result
 from signum.storage.engine import database_engine, migrate
 from signum.storage.store import AdmissionStore
@@ -179,3 +181,85 @@ def test_revocation_preserves_attempt_history(
         assert conn.execute(text("SELECT outcome FROM delivery_attempts")).scalar_one() == "UNKNOWN"
         statement = text("SELECT state FROM notification_outbox WHERE channel='email'")
         assert conn.execute(statement).scalar_one() == "COALESCED"
+
+
+def test_claim_and_settlement_atomic_rollback(
+    lab: tuple[Engine, AdmissionStore, Clock, str],
+) -> None:
+    engine, store, _, _ = lab
+    queue = DeliveryQueue(store)
+    with engine.begin() as conn:
+        conn.exec_driver_sql("""
+            CREATE TRIGGER fail_claim BEFORE INSERT ON delivery_attempts
+            BEGIN SELECT RAISE(ABORT,'synthetic claim failure'); END
+        """)
+    with pytest.raises(ProtocolError, match="^UNAVAILABLE$"):
+        queue.claim("email")
+    with engine.begin() as conn:
+        statement = text(
+            "SELECT state,attempt_count FROM notification_outbox WHERE channel='email'"
+        )
+        assert conn.execute(statement).one() == ("QUEUED", 0)
+        assert conn.execute(text("SELECT count(*) FROM delivery_attempts")).scalar_one() == 0
+        conn.exec_driver_sql("DROP TRIGGER fail_claim")
+    lease = queue.claim("email")
+    assert lease is not None
+    with engine.begin() as conn:
+        conn.exec_driver_sql("""
+            CREATE TRIGGER fail_finish BEFORE UPDATE ON notification_outbox
+            WHEN NEW.state='ACCEPTED' BEGIN SELECT RAISE(ABORT,'synthetic failure'); END
+        """)
+    with pytest.raises(ProtocolError, match="^UNAVAILABLE$"):
+        queue.finish(lease, Result("ACCEPTED"))
+    with engine.begin() as conn:
+        outcome = conn.execute(text("SELECT outcome FROM delivery_attempts")).scalar_one()
+        assert outcome == "INFLIGHT"
+        conn.exec_driver_sql("DROP TRIGGER fail_finish")
+    assert queue.finish(lease, Result("ACCEPTED"))
+
+
+def test_migrate_existing_outbox(tmp_path: Path) -> None:
+    engine = database_engine(tmp_path / "upgrade.sqlite3")
+    try:
+        migrate(engine, "0004_components")
+        with engine.begin() as conn:
+            conn.execute(
+                text("""
+                    INSERT INTO gateways(gateway_id,credential_digest,generation,enabled)
+                    VALUES (:gateway,:digest,1,1)
+                """),
+                {"gateway": GATEWAY, "digest": token_digest("A" * 43)},
+            )
+            conn.execute(
+                text("""
+                    INSERT INTO incidents(
+                        incident_id,gateway_id,category,episode_id,state,opened_epoch,opened_ms
+                    ) VALUES (1,:gateway,'WAN_DOWN','episode','OPEN','old',100)
+                """),
+                {"gateway": GATEWAY},
+            )
+            conn.exec_driver_sql("""
+                INSERT INTO incident_events(event_id,incident_id,kind,epoch,observed_ms)
+                VALUES (7,1,'OPEN','old',100)
+            """)
+            conn.exec_driver_sql("""
+                INSERT INTO notification_outbox(outbox_id,event_id,channel,state,reason)
+                VALUES (8,7,'telegram','QUEUED',NULL),
+                       (9,7,'email','COALESCED','HISTORICAL')
+            """)
+        migrate(engine)
+        migrate(engine)
+        with engine.connect() as conn:
+            result = conn.execute(
+                text("""
+                    SELECT outbox_id,event_id,state,reason,attempt_count
+                    FROM notification_outbox ORDER BY outbox_id
+                """)
+            ).all()
+            assert result == [
+                (8, 7, "QUEUED", None, 0),
+                (9, 7, "COALESCED", "HISTORICAL", 0),
+            ]
+            assert conn.exec_driver_sql("PRAGMA foreign_key_check").all() == []
+    finally:
+        engine.dispose()
