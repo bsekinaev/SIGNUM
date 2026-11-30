@@ -36,6 +36,7 @@ from signum.protocol.models import (
     parse_wire,
 )
 from signum.storage import monitoring
+from signum.storage.incidents import revoke_gateway
 from signum.storage.sql import execute as _execute
 from signum.storage.sql import row as _row
 
@@ -240,6 +241,7 @@ class AdmissionStore:
             )
             _execute(conn, "DELETE FROM sessions WHERE gateway_id=:id", id=gateway_id)
             _execute(conn, "DELETE FROM component_evidence WHERE gateway_id=:id", id=gateway_id)
+            revoke_gateway(conn, gateway_id)
             self._advance(conn, now)
 
     def open(self, token: str, body: bytes) -> SessionResponse:

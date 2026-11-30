@@ -1,0 +1,9 @@
+# SNT-030A — Incident Engine / Outbox, slice 1
+
+Scope: external reachability only. Migration 0003 creates incidents, incident_events and notification_outbox. A reachability LOST or RECOVERED event creates a corresponding incident transition and two independent delivery intents (Telegram and Email) inside the existing SQLite writer transaction. No network I/O. If any insert fails, heartbeat/Watchdog state and journal roll back together. No ACK before commit. Unique episode/event/channel keys and the existing reachability lock prevent duplicate state transitions.
+
+Recovery coalesces still-QUEUED OPEN intents, retains history and queues a RECOVERED intent per channel. A worker must render this as an episode summary (not assume a prior OPEN was delivered). Migration 0002 → 0003 reconstructs historical episodes: closed episodes coalesced, active enabled episodes queued; disabled gateways coalesced. Revocation suppresses queued intents without fabricating recovery. Epoch changes preserve incident identity; monotonic values from different epochs must not be subtracted. No actual provider delivery is implemented, and QUEUED is not SENT.
+
+Scope limitations: component streaks (three distinct failure samples/two successes), both-VPN correlation, notification ownership, worker leases/fencing, retry and ambiguous acceptance, attempts, provider adapters, safe retention/consumption and external readiness remain to be implemented. Current outbox only allows QUEUED/COALESCED, never claims delivery. Reachability journal cap bounds these records (max two intents per source event); saturation fails closed. No automatic deletion; storage sizing and retention are release blockers.
+
+Local database migration must be explicit and offline. Production deployment prohibited until qualification. Tests use synthetic data. See #5 and docs/FAULT_QUALIFICATION.md.
