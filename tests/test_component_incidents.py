@@ -60,7 +60,8 @@ def beat(
         boot_id=boot,
         uptime_seconds=300 + sample * 30 if uptime is None else uptime,
     )
-    for index, (component, status) in enumerate((("wan", wan), ("main", main), ("torrent", torrent))):
+    statuses = (("wan", wan), ("main", main), ("torrent", torrent))
+    for index, (component, status) in enumerate(statuses):
         observation = {"status": status}
         if status in ("OK", "DOWN", "DEGRADED", "DISABLED"):
             payload["observations"][component] = {
