@@ -1,9 +1,14 @@
 import argparse
 from collections.abc import Sequence
+from pathlib import Path
 
 import uvicorn
 
 from signum.api import create_app
+from signum.runtime import require_database
+from signum.settings import Settings
+from signum.storage.engine import database_engine, migrate
+from signum.storage.store import AdmissionStore
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -12,8 +17,37 @@ def main(argv: Sequence[str] | None = None) -> int:
     subcommands = parser.add_subparsers(dest="command", required=True)
     subcommands.add_parser("serve", help="Start a local development API")
     subcommands.add_parser("check-config", help="Validate local application configuration")
+    init = subcommands.add_parser("init-db", help="Offline local database migration")
+    init.add_argument("path", type=Path)
+    provision = subcommands.add_parser("provision", help="Offline local gateway provisioning")
+    provision.add_argument("path", type=Path)
+    provision.add_argument("gateway_id")
     args = parser.parse_args(argv)
-    app = create_app()
+    settings = Settings()
+    if args.command in ("init-db", "provision"):
+        if settings.environment == "production":
+            parser.error("local administration disabled in production")
+        engine = (
+            database_engine(args.path) if args.command == "init-db" else require_database(args.path)
+        )
+        try:
+            if args.command == "init-db":
+                migrate(engine)
+            else:
+                # Offline only: activation fences previous epochs.
+                print(AdmissionStore.activate(engine).provision(args.gateway_id))
+        finally:
+            engine.dispose()
+        return 0
+    app = create_app(settings)
     if args.command == "serve":
-        uvicorn.run(app, host="127.0.0.1", port=8000, access_log=False)
+        uvicorn.run(
+            app,
+            host="127.0.0.1",
+            port=8000,
+            access_log=False,
+            workers=1,
+            proxy_headers=False,
+            limit_concurrency=16,
+        )
     return 0

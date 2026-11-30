@@ -1,4 +1,4 @@
-"""Transactional admission and internal monitoring adapter. No public HTTP API."""
+"""Transactional admission and internal monitoring adapter."""
 
 import re
 import secrets
@@ -290,7 +290,7 @@ class AdmissionStore:
                 if state.challenge is None or final_now >= state.challenge.expires_ms:
                     raise ProtocolError("CHALLENGE_EXPIRED")
                 self._advance(conn, final_now)
-        # Returned only after successful COMMIT. No live HTTP adapter yet.
+        # Returned only after successful COMMIT.
         return heartbeat_response(receipt)
 
     def last_seen(self, gateway_id: str) -> int | None:
@@ -325,3 +325,11 @@ class AdmissionStore:
                 current = monitoring.snapshot(conn, gateway_id, self.epoch, now)
             self._advance(conn, now)
             return current
+
+    def check_epoch(self) -> None:
+        """Read-only readiness fence, without extending heartbeat or watchdog evidence."""
+        try:
+            with self.engine.connect() as conn:
+                self._now(conn)
+        except SQLAlchemyError:
+            raise ProtocolError("UNAVAILABLE") from None
