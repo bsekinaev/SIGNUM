@@ -289,9 +289,12 @@ def test_samples_do_not_extend_expiry(db: tuple[Engine, AdmissionStore, Clock]) 
     clock.now += 30_000
     store.ingest(token, beat(store, token, sid, 2))
     with engine.connect() as conn:
-        assert conn.execute(
-            text("SELECT expires_ms FROM component_evidence WHERE component='wan'")
-        ).scalar_one() == expiry
+        assert (
+            conn.execute(
+                text("SELECT expires_ms FROM component_evidence WHERE component='wan'")
+            ).scalar_one()
+            == expiry
+        )
         assert conn.execute(text("SELECT count(*) FROM sample_identities")).scalar_one() == 5
     clock.now = expiry
     assert view(store).components["wan"] == "STALE"
@@ -365,9 +368,7 @@ def test_upgrade_existing_registry(tmp_path: Path) -> None:
     try:
         migrate(engine, "0001_admission")
         with engine.begin() as conn:
-            conn.execute(
-                text("INSERT INTO admission_epoch VALUES (1,'old',100)")
-            )
+            conn.execute(text("INSERT INTO admission_epoch VALUES (1,'old',100)"))
             conn.execute(
                 text("""
                     INSERT INTO gateways(
@@ -382,3 +383,46 @@ def test_upgrade_existing_registry(tmp_path: Path) -> None:
         assert store.last_seen(GATEWAY) is None
     finally:
         engine.dispose()
+
+
+def test_event_capacity_does_not_erase_open_outage(
+    db: tuple[Engine, AdmissionStore, Clock], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine, store, clock = db
+    monkeypatch.setattr(monitoring, "MAX_REACHABILITY_EVENTS", 1)
+    token = store.provision(GATEWAY)
+    clock.now += 100_000
+    store.watchdog_tick()
+    outage = view(store).outage_id
+    sid = session(store, token)
+    store.ingest(token, beat(store, token, sid))
+    clock.now += 30_000
+    body = beat(store, token, sid, 2)
+    previous_seen = store.last_seen(GATEWAY)
+    with pytest.raises(ProtocolError, match="^UNAVAILABLE$"):
+        store.ingest(token, body)
+    assert view(store).state == "RECOVERING" and view(store).outage_id == outage
+    assert store.last_seen(GATEWAY) == previous_seen
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM reachability_events")).scalar_one() == 1
+
+
+def test_explicit_unknown_and_unverified_lan(db: tuple[Engine, AdmissionStore, Clock]) -> None:
+    _, store, clock = db
+    token = store.provision(GATEWAY)
+    sid = session(store, token)
+    first = json.loads(beat(store, token, sid))
+    first["observations"]["lan_egress"] = {
+        "status": "OK",
+        "sample": {"sample_id": "6" * 32, "age_seconds": 1},
+    }
+    store.ingest(token, json.dumps(first).encode())
+    assert view(store).components["lan_egress"] == "UNKNOWN"
+    clock.now += 30_000
+    second = json.loads(beat(store, token, sid, 2))
+    second["observations"]["wan"] = {"status": "UNKNOWN"}
+    store.ingest(token, json.dumps(second).encode())
+    assert view(store).components["wan"] == "UNKNOWN"
+    clock.now += 30_000
+    store.ingest(token, beat(store, token, sid, 3))
+    assert view(store).components["wan"] == "STALE"

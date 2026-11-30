@@ -306,7 +306,6 @@ class AdmissionStore:
                 return None
             return int(row["last_seen_ms"])
 
-
     def watchdog_tick(self) -> None:
         with _writer(self.engine) as conn:
             now = self._now(conn)
