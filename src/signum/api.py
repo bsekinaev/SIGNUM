@@ -1,6 +1,11 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Response, status
 from pydantic import BaseModel
 
+from signum.ingestion import install_ingestion
+from signum.runtime import LocalRuntime
 from signum.settings import Settings
 
 
@@ -17,12 +22,32 @@ class ReadyResponse(BaseModel):
 def create_app(settings: Settings | None = None) -> FastAPI:
     config = settings if settings is not None else Settings()
     development = config.environment != "production"
+    runtime: LocalRuntime | None = None
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        nonlocal runtime
+        if config.enable_local_ingest:
+            if config.database_path is None:
+                raise RuntimeError("explicit database required")
+            runtime = await LocalRuntime.start(config.database_path)
+            app.state.runtime = runtime
+        try:
+            yield
+        finally:
+            if runtime is not None:
+                await runtime.close()
+                runtime = None
+                app.state.runtime = None
+
     app = FastAPI(
         title="SIGNUM",
         version="0.1.0.dev0",
         docs_url="/docs" if development else None,
         redoc_url=None,
         openapi_url="/openapi.json" if development else None,
+        lifespan=lifespan,
+        redirect_slashes=False,
     )
 
     @app.get("/health/live", response_model=LiveResponse)
@@ -35,8 +60,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response_model=ReadyResponse,
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
     )
-    def ready(response: Response) -> ReadyResponse:
+    async def ready(response: Response) -> ReadyResponse:
         response.headers["Cache-Control"] = "no-store"
-        return ReadyResponse()
+        if runtime is None:
+            return ReadyResponse()
+        if not await runtime.ready():
+            return ReadyResponse(reason="monitoring_unavailable")
+        response.status_code = 200
+        return ReadyResponse(status="ready", reason="local_ingestion_only")
+
+    if config.enable_local_ingest:
+        install_ingestion(app, lambda: runtime)
 
     return app
