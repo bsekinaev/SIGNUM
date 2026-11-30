@@ -65,9 +65,7 @@ def _obsolete(item: RowMapping) -> str | None:
     return None
 
 
-def _settle(
-    conn: Connection, item: RowMapping, result: Result, epoch: str, now: int
-) -> None:
+def _settle(conn: Connection, item: RowMapping, result: Result, epoch: str, now: int) -> None:
     execute(
         conn,
         """

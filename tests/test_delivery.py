@@ -156,9 +156,8 @@ def test_provider_exception_and_retry_budget(
         clock.now += 3_600_000
     assert not run_once(queue, "email", FailingProvider())
     with engine.connect() as conn:
-        assert conn.execute(
-            text("SELECT count(*) FROM delivery_attempts WHERE outcome='UNKNOWN'")
-        ).scalar_one() == 6
+        statement = text("SELECT count(*) FROM delivery_attempts WHERE outcome='UNKNOWN'")
+        assert conn.execute(statement).scalar_one() == 6
         item = conn.execute(
             text("SELECT state,due_ms,attempt_count FROM notification_outbox WHERE channel='email'")
         ).one()
@@ -178,6 +177,5 @@ def test_revocation_preserves_attempt_history(
     assert queue.claim("telegram") is None
     with engine.connect() as conn:
         assert conn.execute(text("SELECT outcome FROM delivery_attempts")).scalar_one() == "UNKNOWN"
-        assert conn.execute(
-            text("SELECT state FROM notification_outbox WHERE channel='email'")
-        ).scalar_one() == "COALESCED"
+        statement = text("SELECT state FROM notification_outbox WHERE channel='email'")
+        assert conn.execute(statement).scalar_one() == "COALESCED"
