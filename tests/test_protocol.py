@@ -275,3 +275,15 @@ def test_response_fixtures(filename: str, model: type[WireModel]) -> None:
     injected["command"] = "forbidden"
     with pytest.raises(ProtocolError, match="^INVALID_BODY$"):
         parse_wire(model, json.dumps(injected).encode())
+
+
+@pytest.mark.parametrize("value", [True, 1.0, "1", 2])
+def test_session_response_strict_next_sequence(value: object) -> None:
+    payload = {
+        "schema_version": 1,
+        "session_id": "c" * 64,
+        "next_sequence": value,
+        "expires_in_ms": 1,
+    }
+    with pytest.raises(ProtocolError, match="^INVALID_BODY$"):
+        parse_wire(SessionResponse, json.dumps(payload).encode())

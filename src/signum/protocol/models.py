@@ -76,6 +76,13 @@ class SessionResponse(Versioned):
     next_sequence: Literal[1]
     expires_in_ms: Annotated[int, Field(ge=1, le=86_400_000)]
 
+    @field_validator("next_sequence", mode="before")
+    @classmethod
+    def exact_next_sequence(cls, value: object) -> object:
+        if type(value) is not int or value != 1:
+            raise ValueError("invalid next sequence")
+        return value
+
 
 class ChallengeResponse(Versioned):
     challenge: Nonce
