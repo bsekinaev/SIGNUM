@@ -8,6 +8,7 @@ from sqlalchemy import Connection
 
 from signum.protocol.admission import Receipt
 from signum.protocol.models import Heartbeat, KnownObservation, Observations, ProtocolError
+from signum.storage.incidents import record_reachability
 from signum.storage.sql import execute, row
 
 SUSPECT_AFTER_MS = 60_000
@@ -85,6 +86,7 @@ def _event(
         epoch=epoch,
         now=now,
     )
+    record_reachability(conn, gateway_id, outage_id, kind, epoch, now)
 
 
 def evaluate_deadline(conn: Connection, gateway_id: str, epoch: str, now: int) -> None:

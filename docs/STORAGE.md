@@ -21,3 +21,7 @@ New epoch resets current evidence, retains identity ledger and open outage ID, r
 Known samples use conservative expiry; same identity cannot extend expiry, be counted twice or reappear after supersession, boot change or epoch change. Conflicting identity gives UNKNOWN; missing/expired evidence never reports OK. LAN stays UNKNOWN until an independent evidence adapter exists. Explicit unknown/stale overwrites current evidence. A trustworthy agent must keep identities stable, rotate IDs for new context and invalidate observations on changes; actual CUDY integration remains #7.
 
 Bounded MVP policy: 64 registered gateways, 300000 identity rows and 4096 reachability events per gateway. At identity cap, transport can continue, new component evidence is UNKNOWN and saturation flag is set; no eviction/replay loophole. At event cap transition fails closed (UNAVAILABLE), not silent deletion. No automatic pruning until safe retention and durable incident consumer design; measured storage budget, recovery/compaction policy and external saturation alert are release blockers. No real disk-full/power-loss/restore or OpenWrt LAB evidence yet.
+
+
+## SNT-030A
+See [Incident Engine and Outbox](INCIDENTS.md) for the next migration and current delivery limitations.
