@@ -16,3 +16,7 @@ Migration 0004 adds bounded streak and source-watermark tables (one row per gate
 BOTH_VPN_DOWN requires fresh WAN OK and explicit known MAIN/Torrent observations; both VPN samples must be newly recorded and ordered in the same heartbeat to advance a streak. Both DOWN three times opens; at least one OK with both known twice recovers (not proof both VPNs healthy). WAN unknown/down is not recovery. No LAN incident until independent evidence. Individual probe incidents are separate from aggregate; notification ownership/correlation/dedup across categories remains a release gate.
 
 Provisional routing: reachability, WAN and BOTH_VPN_DOWN queue Telegram + Email; other individual probe incidents queue Telegram only. No provider I/O yet. A maximum 2048 component episodes per gateway/category fails closed when saturated; no unsafe pruning. Actual delivery policy and storage budget require qualification. All changes occur inside the existing writer transaction. Migration does not infer incidents from historical sample rows.
+
+
+## Slice 3
+See [Delivery queue](DELIVERY.md) for persistent leases and attempts. No real providers are connected.
