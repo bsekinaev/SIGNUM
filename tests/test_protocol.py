@@ -22,6 +22,7 @@ from signum.protocol.models import (
     Heartbeat,
     ProtocolError,
     SessionRequest,
+    WireModel,
     parse_wire,
 )
 
@@ -33,11 +34,12 @@ TOKEN = "A" * 43
 
 
 def test_schema_matches_models() -> None:
-    for name, model in [
+    models: list[tuple[str, type[WireModel]]] = [
         ("heartbeat", Heartbeat),
         ("session", SessionRequest),
         ("challenge", ChallengeRequest),
-    ]:
+    ]
+    for name, model in models:
         expected = model.model_json_schema()
         expected["$schema"] = "https://json-schema.org/draft/2020-12/schema"
         assert json.loads((CONTRACT / f"{name}.schema.json").read_bytes()) == expected
