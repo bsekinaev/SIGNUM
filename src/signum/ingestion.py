@@ -41,13 +41,14 @@ HEADERS = {"Cache-Control": "no-store"}
 class AdmissionLimit:
     """One fixed-size global bucket; no attacker-controlled key allocation."""
 
-    def __init__(self) -> None:
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self.clock = clock
         self.tokens = BURST
-        self.updated = time.monotonic()
+        self.updated = self.clock()
         self.active = 0
 
     def enter(self) -> bool:
-        now = time.monotonic()
+        now = self.clock()
         self.tokens = min(BURST, self.tokens + max(0, now - self.updated) * RATE_PER_SECOND)
         self.updated = now
         if self.active >= MAX_ACTIVE or self.tokens < 1:

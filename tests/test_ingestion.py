@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from signum.api import create_app
-from signum.ingestion import AdmissionLimit
+from signum.ingestion import BURST, MAX_ACTIVE, AdmissionLimit
 from signum.settings import Settings
 from signum.storage.engine import database_engine, migrate
 from signum.storage.store import AdmissionStore
@@ -149,17 +149,14 @@ def test_local_opt_in_required(tmp_path: Path) -> None:
     assert not path.exists()
 
 
-def test_fixed_size_admission_limit(monkeypatch: pytest.MonkeyPatch) -> None:
-    import signum.ingestion as ingestion
-
-    monkeypatch.setattr(ingestion.time, "monotonic", lambda: 100.0)
-    limit = AdmissionLimit()
-    for _ in range(ingestion.MAX_ACTIVE):
+def test_fixed_size_admission_limit() -> None:
+    limit = AdmissionLimit(clock=lambda: 100.0)
+    for _ in range(MAX_ACTIVE):
         assert limit.enter()
     assert not limit.enter()
-    for _ in range(ingestion.MAX_ACTIVE):
+    for _ in range(MAX_ACTIVE):
         limit.leave()
-    for _ in range(int(ingestion.BURST) - ingestion.MAX_ACTIVE):
+    for _ in range(int(BURST) - MAX_ACTIVE):
         assert limit.enter()
         limit.leave()
     assert not limit.enter()

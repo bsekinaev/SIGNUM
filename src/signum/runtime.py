@@ -91,4 +91,9 @@ class LocalRuntime:
             await asyncio.to_thread(self.store.check_epoch)
         except ProtocolError:
             return False
-        return True
+        return (
+            not self.failed
+            and not self.stop.is_set()
+            and not self.task.done()
+            and 0 <= time.monotonic() - self.last_tick <= WATCHDOG_MAX_AGE
+        )
