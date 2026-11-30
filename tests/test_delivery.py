@@ -212,7 +212,7 @@ def test_claim_and_settlement_atomic_rollback(
     with pytest.raises(ProtocolError, match="^UNAVAILABLE$"):
         queue.finish(lease, Result("ACCEPTED"))
     with engine.begin() as conn:
-        outcome = conn.execute(text("SELECT outcome FROM delivery_attempts")).scalar_one()
+        outcome: object = conn.execute(text("SELECT outcome FROM delivery_attempts")).scalar_one()
         assert outcome == "INFLIGHT"
         conn.exec_driver_sql("DROP TRIGGER fail_finish")
     assert queue.finish(lease, Result("ACCEPTED"))
