@@ -62,10 +62,26 @@ Python 3.13, FastAPI, Pydantic, SQLAlchemy, Alembic, SQLite, HTTPX, pytest, Ruff
 
 SIGNUM отвечает за серверный API, внешний watchdog и доставку уведомлений. CUDY сохраняет собственные Health Core, Incident Engine, VPN recovery и native OpenWrt agent. Репозитории будут связаны версионируемым контрактом и тестовыми fixtures, а не runtime-зависимостью или Git submodule.
 
+## Документация и разработка
+
+| Раздел | Документ |
+| --- | --- |
+| Архитектура | [ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| Контракт CUDY | [INTEGRATION.md](docs/INTEGRATION.md) |
+| Безопасность | [THREAT_MODEL.md](docs/THREAT_MODEL.md), [SECURITY.md](SECURITY.md) |
+| План и задачи | [ROADMAP.md](docs/ROADMAP.md), [Issues](https://github.com/bsekinaev/SIGNUM/issues) |
+| Приёмка | [ACCEPTANCE.md](docs/ACCEPTANCE.md) |
+| Аудит инфраструктуры | [PREFLIGHT.md](docs/PREFLIGHT.md) |
+| Архитектурные решения | [ADR](docs/adr/) |
+| Участие | [CONTRIBUTING.md](CONTRIBUTING.md) |
+
+Следующий инженерный этап: [SNT-001 — каркас Python и CI](https://github.com/bsekinaev/SIGNUM/issues/2). [SNT-000A — read-only preflight](https://github.com/bsekinaev/SIGNUM/issues/1) выполняется отдельно, без изменений production.
+
 ## Roadmap
 
 - [x] Название, репозиторий и MIT License.
 - [x] Концепция архитектуры и исходное ТЗ интеграции.
+- [x] Стартовая инженерная документация и backlog.
 - [ ] Каркас Python-приложения и CI.
 - [ ] Версионируемый протокол и модель сессий.
 - [ ] Heartbeat API, SQLite и Watchdog.
