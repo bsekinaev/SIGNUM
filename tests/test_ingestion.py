@@ -1,8 +1,10 @@
 import json
 from collections.abc import Iterator
 from pathlib import Path
+from typing import cast
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
@@ -69,9 +71,7 @@ def test_full_http_roundtrip(local: tuple[TestClient, str, Path]) -> None:
 def test_authentication_and_no_redirect(local: tuple[TestClient, str, Path]) -> None:
     client, token, _ = local
     for credential in ("bad", "A" * 43):
-        result = client.post(
-            "/api/v1/session", json=wire(boot_id=BOOT), headers=headers(credential)
-        )
+        result = client.post("/api/v1/session", json=wire(boot_id=BOOT), headers=headers(credential))
         assert result.status_code == 401
         assert result.json() == {"schema_version": 1, "code": "UNAUTHORIZED"}
         assert result.headers["www-authenticate"] == "Bearer"
@@ -100,9 +100,7 @@ def test_invalid_http_body(
     code: str,
 ) -> None:
     client, token, _ = local
-    result = client.post(
-        "/api/v1/session", content=body, headers=headers(token) | extra
-    )
+    result = client.post("/api/v1/session", content=body, headers=headers(token) | extra)
     assert result.status_code == status_code
     assert result.json() == {"schema_version": 1, "code": code}
 
@@ -131,11 +129,10 @@ def test_fenced_runtime_not_ready(local: tuple[TestClient, str, Path]) -> None:
 
 def test_watchdog_failure_not_ready(local: tuple[TestClient, str, Path]) -> None:
     client, token, _ = local
-    client.app.state.runtime.failed = True
+    cast(FastAPI, client.app).state.runtime.failed = True
     assert client.get("/health/ready").status_code == 503
-    assert client.post(
-        "/api/v1/session", json=wire(boot_id=BOOT), headers=headers(token)
-    ).status_code == 503
+    response = client.post("/api/v1/session", json=wire(boot_id=BOOT), headers=headers(token))
+    assert response.status_code == 503
 
 
 def test_local_opt_in_required(tmp_path: Path) -> None:

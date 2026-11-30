@@ -27,8 +27,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command in ("init-db", "provision"):
         if settings.environment == "production":
             parser.error("local administration disabled in production")
-        engine = database_engine(args.path) if args.command == "init-db" else require_database(
-            args.path
+        engine = (
+            database_engine(args.path) if args.command == "init-db" else require_database(args.path)
         )
         try:
             if args.command == "init-db":

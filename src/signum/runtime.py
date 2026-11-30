@@ -4,8 +4,9 @@ import asyncio
 import time
 from contextlib import suppress
 from pathlib import Path
+from typing import Self
 
-from sqlalchemy import Engine, text
+from sqlalchemy import Engine
 
 from signum.protocol.models import ProtocolError
 from signum.storage.engine import database_engine
@@ -21,7 +22,9 @@ def require_database(path: Path) -> Engine:
     engine = database_engine(path)
     try:
         with engine.connect() as conn:
-            revision = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+            revision: object = conn.exec_driver_sql(
+                "SELECT version_num FROM alembic_version"
+            ).scalar_one()
             if revision != "0002_monitoring":
                 raise RuntimeError("database migration required")
             mode: object = conn.exec_driver_sql("PRAGMA journal_mode").scalar_one()
@@ -43,7 +46,7 @@ class LocalRuntime:
         self.task: asyncio.Task[None] | None = None
 
     @classmethod
-    async def start(cls, path: Path) -> "LocalRuntime":
+    async def start(cls, path: Path) -> Self:
         engine = await asyncio.to_thread(require_database, path)
         try:
             store = await asyncio.to_thread(AdmissionStore.activate, engine)

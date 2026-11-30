@@ -10,8 +10,13 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from starlette.requests import ClientDisconnect
 
-from signum.protocol.models import MAX_BODY_BYTES, ErrorCode, ErrorResponse, WireModel
-from signum.protocol.models import ProtocolError
+from signum.protocol.models import (
+    MAX_BODY_BYTES,
+    ErrorCode,
+    ErrorResponse,
+    ProtocolError,
+    WireModel,
+)
 from signum.runtime import LocalRuntime
 
 MAX_ACTIVE = 4
