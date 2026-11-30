@@ -75,11 +75,8 @@ def beat(
 
 def active(engine: Engine) -> set[str]:
     with engine.connect() as conn:
-        categories: Sequence[object] = (
-            conn.execute(text("SELECT category FROM incidents WHERE state='OPEN'"))
-            .scalars()
-            .all()
-        )
+        statement = text("SELECT category FROM incidents WHERE state='OPEN'")
+        categories: Sequence[object] = conn.execute(statement).scalars().all()
         return {str(category) for category in categories}
 
 
