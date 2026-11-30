@@ -71,7 +71,8 @@ def test_full_http_roundtrip(local: tuple[TestClient, str, Path]) -> None:
 def test_authentication_and_no_redirect(local: tuple[TestClient, str, Path]) -> None:
     client, token, _ = local
     for credential in ("bad", "A" * 43):
-        result = client.post("/api/v1/session", json=wire(boot_id=BOOT), headers=headers(credential))
+        auth = headers(credential)
+        result = client.post("/api/v1/session", json=wire(boot_id=BOOT), headers=auth)
         assert result.status_code == 401
         assert result.json() == {"schema_version": 1, "code": "UNAUTHORIZED"}
         assert result.headers["www-authenticate"] == "Bearer"
