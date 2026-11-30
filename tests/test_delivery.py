@@ -165,7 +165,9 @@ def test_provider_exception_and_retry_budget(
     assert item == ("UNKNOWN", None, 6)
 
 
-def test_revocation_preserves_attempt_history(lab: tuple[Engine, AdmissionStore, Clock, str]) -> None:
+def test_revocation_preserves_attempt_history(
+    lab: tuple[Engine, AdmissionStore, Clock, str],
+) -> None:
     engine, store, _, _ = lab
     queue = DeliveryQueue(store)
     lease = queue.claim("email")

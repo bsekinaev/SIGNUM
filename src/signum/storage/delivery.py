@@ -79,7 +79,7 @@ def _settle(
         now=now,
         token=item["lease_token"],
     )
-    state = result.outcome
+    state: str = result.outcome
     reason = None
     delay = None
     if result.outcome in ("RETRY", "UNKNOWN"):
