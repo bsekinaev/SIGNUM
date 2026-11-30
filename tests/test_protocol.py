@@ -12,16 +12,23 @@ from signum.protocol.admission import (
     Session,
     accept_heartbeat,
     authenticate,
+    challenge_response,
+    heartbeat_response,
     issue_challenge,
     new_epoch,
     open_session,
+    session_response,
     token_digest,
 )
 from signum.protocol.models import (
     ChallengeRequest,
+    ChallengeResponse,
+    ErrorResponse,
     Heartbeat,
+    HeartbeatResponse,
     ProtocolError,
     SessionRequest,
+    SessionResponse,
     WireModel,
     parse_wire,
 )
@@ -38,6 +45,10 @@ def test_schema_matches_models() -> None:
         ("heartbeat", Heartbeat),
         ("session", SessionRequest),
         ("challenge", ChallengeRequest),
+        ("session-response", SessionResponse),
+        ("challenge-response", ChallengeResponse),
+        ("heartbeat-response", HeartbeatResponse),
+        ("error-response", ErrorResponse),
     ]
     for name, model in models:
         expected = model.model_json_schema()
@@ -202,3 +213,65 @@ def test_transport_age_budget() -> None:
     receipt = accept_heartbeat(state, p, epoch, 1001, json.dumps(payload).encode("utf-8"))
     assert receipt.accepted
     assert "wan" not in dict(receipt.sample_ids)
+
+
+def test_response_ttl_not_extended_by_retry() -> None:
+    p, epoch, state = setup_session()
+    assert session_response(state, 1).expires_in_ms == SESSION_TTL_MS - 1
+    state, challenge = challenge_for(state, p, epoch, 1, 0)
+    unchanged, same = challenge_for(state, p, epoch, 1, 1000)
+    assert unchanged is state
+    assert challenge_response(same, 1000).expires_in_ms == CHALLENGE_TTL_MS - 1000
+    with pytest.raises(ProtocolError, match="^CHALLENGE_EXPIRED$"):
+        challenge_response(challenge, CHALLENGE_TTL_MS)
+
+
+def test_challenge_capped_at_session_expiry() -> None:
+    p, epoch, state = setup_session()
+    now = SESSION_TTL_MS - 2
+    state, challenge = challenge_for(state, p, epoch, 1, now)
+    assert challenge_response(challenge, now).expires_in_ms == 2
+    with pytest.raises(ProtocolError, match="^SESSION_EXPIRED$"):
+        accept_heartbeat(state, p, epoch, SESSION_TTL_MS, body_for(state, challenge))
+
+
+def test_duplicate_preserves_next_challenge() -> None:
+    p, epoch, state = setup_session()
+    state, first = challenge_for(state, p, epoch, 1, 0)
+    body = body_for(state, first)
+    receipt = accept_heartbeat(state, p, epoch, 1, body)
+    assert heartbeat_response(receipt).status == "ACCEPTED"
+    state, second = challenge_for(receipt.session, p, epoch, 2, 30_000)
+    duplicate = accept_heartbeat(state, p, epoch, 30_001, body)
+    assert heartbeat_response(duplicate).status == "DUPLICATE"
+    assert duplicate.session is state and duplicate.session.challenge is second
+    assert duplicate.accepted_at_ms is None and not duplicate.samples
+    assert accept_heartbeat(state, p, epoch, 30_002, body_for(state, second)).accepted
+
+
+def test_sample_expiry_is_conservative() -> None:
+    p, epoch, state = setup_session()
+    state, challenge = challenge_for(state, p, epoch, 1, 10)
+    receipt = accept_heartbeat(state, p, epoch, 1010, body_for(state, challenge))
+    wan = next(sample for sample in receipt.samples if sample.component == "wan")
+    assert wan.status == "OK"
+    assert wan.expires_ms == 117_011
+
+
+@pytest.mark.parametrize(
+    ("filename", "model"),
+    [
+        ("session-response", SessionResponse),
+        ("challenge-response", ChallengeResponse),
+        ("heartbeat-response", HeartbeatResponse),
+        ("error-response", ErrorResponse),
+    ],
+)
+def test_response_fixtures(filename: str, model: type[WireModel]) -> None:
+    body = (CONTRACT / "fixtures" / "valid" / f"{filename}.json").read_bytes()
+    parsed = parse_wire(model, body)
+    assert parsed.model_dump() == json.loads(body)
+    injected = json.loads(body)
+    injected["command"] = "forbidden"
+    with pytest.raises(ProtocolError, match="^INVALID_BODY$"):
+        parse_wire(model, json.dumps(injected).encode())

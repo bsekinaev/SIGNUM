@@ -71,6 +71,44 @@ class ChallengeRequest(Versioned):
     sequence: Sequence
 
 
+class SessionResponse(Versioned):
+    session_id: Nonce
+    next_sequence: Literal[1]
+    expires_in_ms: Annotated[int, Field(ge=1, le=86_400_000)]
+
+
+class ChallengeResponse(Versioned):
+    challenge: Nonce
+    sequence: Sequence
+    expires_in_ms: Annotated[int, Field(ge=1, le=10_000)]
+
+
+class HeartbeatResponse(Versioned):
+    sequence: Sequence
+    status: Literal["ACCEPTED", "DUPLICATE"]
+
+
+ErrorCode = Literal[
+    "UNAUTHORIZED",
+    "BODY_SIZE",
+    "INVALID_BODY",
+    "SESSION_FENCED",
+    "SESSION_EXPIRED",
+    "CLOCK_INVALID",
+    "SEQUENCE_INVALID",
+    "SEQUENCE_CONFLICT",
+    "CHALLENGE_INVALID",
+    "CHALLENGE_EXPIRED",
+    "UPTIME_REGRESSED",
+    "RATE_LIMITED",
+    "UNAVAILABLE",
+]
+
+
+class ErrorResponse(Versioned):
+    code: ErrorCode
+
+
 class Heartbeat(Versioned):
     gateway_id: GatewayId
     boot_id: OpaqueId

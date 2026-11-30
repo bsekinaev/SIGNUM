@@ -1,0 +1,38 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "challenge": {
+      "maxLength": 64,
+      "minLength": 64,
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Challenge",
+      "type": "string"
+    },
+    "sequence": {
+      "minimum": 1,
+      "maximum": 9007199254740991,
+      "title": "Sequence",
+      "type": "integer"
+    },
+    "expires_in_ms": {
+      "minimum": 1,
+      "maximum": 10000,
+      "title": "Expires In Ms",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version",
+    "challenge",
+    "sequence",
+    "expires_in_ms"
+  ],
+  "title": "ChallengeResponse",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

@@ -14,11 +14,14 @@ from signum.protocol.models import (
     MAX_COUNTER,
     MAX_SAMPLE_AGE,
     ChallengeRequest,
+    ChallengeResponse,
     Heartbeat,
+    HeartbeatResponse,
     KnownObservation,
     Observations,
     ProtocolError,
     SessionRequest,
+    SessionResponse,
     parse_wire,
 )
 
@@ -86,11 +89,24 @@ class Session:
 
 
 @dataclass(frozen=True)
+class FreshSample:
+    component: str
+    sample_id: str
+    status: str
+    # Server-monotonic expiry; never a wall timestamp or a new sample identity.
+    expires_ms: int
+
+
+@dataclass(frozen=True)
 class Receipt:
     session: Session
     accepted: bool
     accepted_at_ms: int | None
-    sample_ids: tuple[tuple[str, str], ...] = ()
+    samples: tuple[FreshSample, ...] = ()
+
+    @property
+    def sample_ids(self) -> tuple[tuple[str, str], ...]:
+        return tuple((sample.component, sample.sample_id) for sample in self.samples)
 
 
 def open_session(principal: Principal, request: SessionRequest, epoch: str, now_ms: int) -> Session:
@@ -174,13 +190,20 @@ def accept_heartbeat(
     # Conservative bound: the honest agent serializes a fresh snapshot after
     # receiving the challenge. Transport/processing can only increase its age.
     elapsed_ms = now_ms - challenge.issued_ms
-    ids: list[tuple[str, str]] = []
+    samples: list[FreshSample] = []
     for name in Observations.model_fields:
         observation = getattr(heartbeat.observations, name)
         if isinstance(observation, KnownObservation):
             age_ms = observation.sample.age_seconds * 1000 + 999 + elapsed_ms
             if age_ms <= MAX_SAMPLE_AGE * 1000:
-                ids.append((name, observation.sample.sample_id))
+                samples.append(
+                    FreshSample(
+                        component=name,
+                        sample_id=observation.sample.sample_id,
+                        status=observation.status,
+                        expires_ms=now_ms + MAX_SAMPLE_AGE * 1000 - age_ms,
+                    )
+                )
     accepted = replace(
         state,
         last_sequence=heartbeat.sequence,
@@ -191,4 +214,40 @@ def accept_heartbeat(
     )
     # Only accepted=True authorizes updating external last_seen. A duplicate
     # never updates last_seen, observations, incidents or notification outbox.
-    return Receipt(accepted, True, now_ms, tuple(ids))
+    return Receipt(accepted, True, now_ms, tuple(samples))
+
+
+def session_response(state: Session, now_ms: int) -> SessionResponse:
+    remaining = state.expires_ms - now_ms
+    if now_ms < state.transition_ms or remaining > SESSION_TTL_MS:
+        raise ProtocolError("CLOCK_INVALID")
+    if remaining <= 0:
+        raise ProtocolError("SESSION_EXPIRED")
+    if state.last_sequence != 0:
+        raise ProtocolError("SEQUENCE_INVALID")
+    return SessionResponse(
+        schema_version=1, session_id=state.session_id, next_sequence=1, expires_in_ms=remaining
+    )
+
+
+def challenge_response(challenge: Challenge, now_ms: int) -> ChallengeResponse:
+    if now_ms < challenge.issued_ms:
+        raise ProtocolError("CLOCK_INVALID")
+    remaining = challenge.expires_ms - now_ms
+    if remaining <= 0:
+        raise ProtocolError("CHALLENGE_EXPIRED")
+    return ChallengeResponse(
+        schema_version=1,
+        challenge=challenge.nonce,
+        sequence=challenge.sequence,
+        expires_in_ms=remaining,
+    )
+
+
+def heartbeat_response(receipt: Receipt) -> HeartbeatResponse:
+    # Adapter may serialize/send this only AFTER the durable transaction commits.
+    return HeartbeatResponse(
+        schema_version=1,
+        sequence=receipt.session.last_sequence,
+        status="ACCEPTED" if receipt.accepted else "DUPLICATE",
+    )

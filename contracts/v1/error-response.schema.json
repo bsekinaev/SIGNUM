@@ -1,0 +1,36 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "code": {
+      "enum": [
+        "UNAUTHORIZED",
+        "BODY_SIZE",
+        "INVALID_BODY",
+        "SESSION_FENCED",
+        "SESSION_EXPIRED",
+        "CLOCK_INVALID",
+        "SEQUENCE_INVALID",
+        "SEQUENCE_CONFLICT",
+        "CHALLENGE_INVALID",
+        "CHALLENGE_EXPIRED",
+        "UPTIME_REGRESSED",
+        "RATE_LIMITED",
+        "UNAVAILABLE"
+      ],
+      "title": "Code",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "code"
+  ],
+  "title": "ErrorResponse",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}
