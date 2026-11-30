@@ -65,12 +65,15 @@ class EmailProvider:
         domain = config.sender.split("@")[1]
         message["Message-ID"] = f"<signum-{lease.episode_id}-{lease.kind.lower()}@{domain}>"
         message.set_content(notification.body)
-        client = smtplib.SMTP_SSL(timeout=TIMEOUT_SECONDS, context=ssl.create_default_context())
+        client: smtplib.SMTP_SSL | None = None
         data_started = False
         try:
-            code, _ = client.connect(config.host, config.port)
-            if code != 220:
-                return classify(code)
+            client = smtplib.SMTP_SSL(
+                host=config.host,
+                port=config.port,
+                timeout=TIMEOUT_SECONDS,
+                context=ssl.create_default_context(),
+            )
             code, _ = client.ehlo()
             if code != 250:
                 return classify(code)
@@ -93,4 +96,5 @@ class EmailProvider:
         except (OSError, smtplib.SMTPException):
             return Result("UNKNOWN" if data_started else "RETRY")
         finally:
-            client.close()
+            if client is not None:
+                client.close()

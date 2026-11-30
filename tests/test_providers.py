@@ -105,14 +105,10 @@ def test_smtp_tls_send(monkeypatch: pytest.MonkeyPatch, stage: str, expected: st
     calls: dict[str, object] = {}
 
     class Client:
-        def __init__(self, **kwargs: object) -> None:
-            calls.update(kwargs)
-
-        def connect(self, host: str, port: int) -> tuple[int, bytes]:
-            calls.update(host=host, port=port)
+        def __init__(self, host: str, port: int, **kwargs: object) -> None:
+            calls.update(host=host, port=port, **kwargs)
             if stage == "connect":
                 raise TimeoutError
-            return 220, b"synthetic"
 
         def ehlo(self) -> tuple[int, bytes]:
             return 250, b"synthetic"
@@ -145,7 +141,9 @@ def test_smtp_tls_send(monkeypatch: pytest.MonkeyPatch, stage: str, expected: st
         "receiver@example.invalid",
     )
     assert smtp.EmailProvider(config).deliver(replace(LEASE, channel="email")).outcome == expected
-    assert calls["closed"] is True
+    assert calls["host"] == config.host
+    assert calls["port"] == 465
+    assert calls.get("closed", False) is (stage != "connect")
     assert config.password not in repr(config)
 
 
