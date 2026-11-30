@@ -8,6 +8,7 @@ from sqlalchemy import Connection
 
 from signum.protocol.admission import Receipt
 from signum.protocol.models import Heartbeat, KnownObservation, Observations, ProtocolError
+from signum.storage.components import observe, reset_streaks
 from signum.storage.incidents import record_reachability
 from signum.storage.sql import execute, row
 
@@ -61,6 +62,7 @@ def reset_epoch(conn: Connection, epoch: str, now: int, previous_epoch: str | No
     )
     # Do not reinterpret deadlines from a previous process epoch.
     execute(conn, "DELETE FROM component_evidence")
+    reset_streaks(conn)
 
 
 def _event(
@@ -112,6 +114,7 @@ def evaluate_deadline(conn: Connection, gateway_id: str, epoch: str, now: int) -
     state = current["state"]
     outage = current["outage_id"]
     if elapsed >= LOST_AFTER_MS:
+        reset_streaks(conn, gateway_id)
         if outage is None:
             outage = secrets.token_hex(16)
             _event(conn, gateway_id, outage, "LOST", epoch, now)
@@ -125,6 +128,7 @@ def evaluate_deadline(conn: Connection, gateway_id: str, epoch: str, now: int) -
             outage=outage,
         )
     elif elapsed > SUSPECT_AFTER_MS:
+        reset_streaks(conn, gateway_id)
         if state == "RECOVERING":
             # The previous episode is still open; a slow recovery streak expires.
             execute(
@@ -166,7 +170,8 @@ def _set_component(
 
 def _record_samples(
     conn: Connection, message: Heartbeat, receipt: Receipt, epoch: str, now: int
-) -> None:
+) -> set[str]:
+    newly_recorded: set[str] = set()
     gateway = message.gateway_id
     fresh = {sample.component: sample for sample in receipt.samples}
     for component in Observations.model_fields:
@@ -263,8 +268,11 @@ def _record_samples(
                 "UPDATE reachability SET sample_count=sample_count+1 WHERE gateway_id=:id",
                 id=gateway,
             )
+            if expiry > now:
+                newly_recorded.add(component)
         status = observation.status if expiry > now else "STALE"
         _set_component(conn, gateway, component, status, identity, expiry)
+    return newly_recorded
 
 
 def on_heartbeat(
@@ -280,6 +288,7 @@ def on_heartbeat(
         raise ProtocolError("UNAVAILABLE")
     if current["boot_id"] != message.boot_id:
         execute(conn, "DELETE FROM component_evidence WHERE gateway_id=:id", id=gateway)
+        reset_streaks(conn, gateway)
     outage = current["outage_id"]
     count = 0
     state = "ONLINE"
@@ -302,7 +311,8 @@ def on_heartbeat(
         count=count,
         id=gateway,
     )
-    _record_samples(conn, message, receipt, epoch, now)
+    newly_recorded = _record_samples(conn, message, receipt, epoch, now)
+    observe(conn, message, newly_recorded, epoch, now)
 
 
 def tick(conn: Connection, epoch: str, now: int) -> None:
@@ -313,6 +323,7 @@ def tick(conn: Connection, epoch: str, now: int) -> None:
         raise ProtocolError("UNAVAILABLE")
     for gateway in ids:
         evaluate_deadline(conn, str(gateway), epoch, now)
+    execute(conn, "DELETE FROM component_streaks WHERE expires_ms <= :now", now=now)
     execute(
         conn,
         """

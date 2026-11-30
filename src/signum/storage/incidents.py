@@ -1,4 +1,6 @@
-"""Atomic reachability incident transitions and provider-independent delivery intents."""
+"""Atomic incident transitions and provider-independent delivery intents."""
+
+import secrets
 
 from sqlalchemy import Connection
 
@@ -7,6 +9,7 @@ from signum.storage.sql import execute, row
 
 CATEGORY = "REACHABILITY_LOST"
 CHANNELS = ("telegram", "email")
+MAX_COMPONENT_EPISODES = 2048
 
 
 def record_reachability(
@@ -24,7 +27,63 @@ def record_reachability(
     )
     if source is None:
         raise ProtocolError("UNAVAILABLE")
-    if kind == "LOST":
+    if kind not in ("LOST", "RECOVERED"):
+        raise ProtocolError("UNAVAILABLE")
+    _transition(
+        conn,
+        gateway_id,
+        CATEGORY,
+        outage_id,
+        "OPEN" if kind == "LOST" else "RECOVERED",
+        epoch,
+        now,
+        int(source["event_id"]),
+        CHANNELS,
+    )
+
+
+def record_component(
+    conn: Connection, gateway_id: str, category: str, event_kind: str, epoch: str, now: int
+) -> None:
+    channels = CHANNELS if category in ("BOTH_VPN_DOWN", "WAN_DOWN") else ("telegram",)
+    if event_kind == "OPEN":
+        count = row(
+            conn,
+            "SELECT count(*) AS n FROM incidents WHERE gateway_id=:gateway AND category=:category",
+            gateway=gateway_id,
+            category=category,
+        )
+        if count is None or int(count["n"]) >= MAX_COMPONENT_EPISODES:
+            raise ProtocolError("UNAVAILABLE")
+        episode = secrets.token_hex(16)
+    else:
+        active = row(
+            conn,
+            """
+            SELECT episode_id FROM incidents WHERE gateway_id=:gateway
+            AND category=:category AND state='OPEN'
+            """,
+            gateway=gateway_id,
+            category=category,
+        )
+        if active is None:
+            raise ProtocolError("UNAVAILABLE")
+        episode = str(active["episode_id"])
+    _transition(conn, gateway_id, category, episode, event_kind, epoch, now, None, channels)
+
+
+def _transition(
+    conn: Connection,
+    gateway_id: str,
+    category: str,
+    outage_id: str,
+    event_kind: str,
+    epoch: str,
+    now: int,
+    source_id: int | None,
+    channels: tuple[str, ...],
+) -> None:
+    if event_kind == "OPEN":
         execute(
             conn,
             """
@@ -32,16 +91,11 @@ def record_reachability(
             VALUES (:gateway,:category,:episode,'OPEN',:epoch,:now)
             """,
             gateway=gateway_id,
-            category=CATEGORY,
+            category=category,
             episode=outage_id,
             epoch=epoch,
             now=now,
         )
-        event_kind = "OPEN"
-    elif kind == "RECOVERED":
-        event_kind = "RECOVERED"
-    else:
-        raise ProtocolError("UNAVAILABLE")
     incident = row(
         conn,
         """
@@ -49,7 +103,7 @@ def record_reachability(
         WHERE gateway_id=:gateway AND category=:category AND episode_id=:episode
         """,
         gateway=gateway_id,
-        category=CATEGORY,
+        category=category,
         episode=outage_id,
     )
     if incident is None or incident["state"] != "OPEN":
@@ -87,7 +141,7 @@ def record_reachability(
         kind=event_kind,
         epoch=epoch,
         now=now,
-        source=int(source["event_id"]),
+        source=source_id,
     )
     event = row(
         conn,
@@ -97,7 +151,7 @@ def record_reachability(
     )
     if event is None:
         raise ProtocolError("UNAVAILABLE")
-    for channel in CHANNELS:
+    for channel in channels:
         execute(
             conn,
             """
