@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "gateway_id": "gw_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "boot_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "session_id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "challenge": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "sequence": 1,
+  "gateway_version": "1.0.0-rc.2",
+  "uptime_seconds": 300,
+  "observations": {
+    "wan": {
+      "status": "OK",
+      "sample": {
+        "sample_id": "11111111111111111111111111111111",
+        "age_seconds": 2
+      }
+    },
+    "main": {
+      "status": "DOWN",
+      "sample": {
+        "sample_id": "22222222222222222222222222222222",
+        "age_seconds": 3
+      }
+    },
+    "torrent": {
+      "status": "DOWN",
+      "sample": {
+        "sample_id": "33333333333333333333333333333333",
+        "age_seconds": 4
+      }
+    },
+    "dns": {
+      "status": "OK",
+      "sample": {
+        "sample_id": "44444444444444444444444444444444",
+        "age_seconds": 2
+      }
+    },
+    "health_core": {
+      "status": "OK",
+      "sample": {
+        "sample_id": "55555555555555555555555555555555",
+        "age_seconds": 1
+      }
+    },
+    "lan_egress": {
+      "status": "UNKNOWN"
+    }
+  }
+}
