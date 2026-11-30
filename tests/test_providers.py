@@ -1,4 +1,6 @@
+import http.client
 import json
+import smtplib
 from dataclasses import replace
 
 import pytest
@@ -73,7 +75,7 @@ def test_telegram_https_request(monkeypatch: pytest.MonkeyPatch) -> None:
         def close(self) -> None:
             calls["closed"] = True
 
-    monkeypatch.setattr(telegram.http.client, "HTTPSConnection", Connection)
+    monkeypatch.setattr(http.client, "HTTPSConnection", Connection)
     config = telegram.TelegramConfig("123:" + "a" * 32, "-123")
     provider = telegram.TelegramProvider(config)
     assert provider.deliver(LEASE).outcome == "ACCEPTED"
@@ -131,7 +133,7 @@ def test_smtp_tls_send(monkeypatch: pytest.MonkeyPatch, stage: str, expected: st
         def close(self) -> None:
             calls["closed"] = True
 
-    monkeypatch.setattr(smtp.smtplib, "SMTP_SSL", Client)
+    monkeypatch.setattr(smtplib, "SMTP_SSL", Client)
     config = smtp.EmailConfig(
         "smtp.example.invalid",
         465,
