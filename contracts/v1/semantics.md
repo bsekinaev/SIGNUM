@@ -20,7 +20,7 @@ Fixed component keys wan/main/torrent/dns/health_core/lan_egress. Known states O
 Functions are immutable reference transitions, NOT a session store. SNT-020A must load the current credential/session and perform compare/replace, nonce consumption, receipt, last_seen, observation dedup, incident/outbox updates in one transaction; never accept an old state passed by a client or cache. Serialize session replacement and heartbeat admission; epoch and credentials must remain valid until commit. Do not use reference implementation as an in-memory production auth service. Persist only needed digest/metadata, no raw credentials. Bound requests/leases/retries and avoid logging secrets. Replay safety after DB restore requires epoch invalidation, gap handling and registry revocation reconciliation; if credential registry rollback cannot be excluded, rotate affected credentials before admitting traffic.
 
 ## Not yet implemented
-HTTP routes and actual status mapping; durable registry and DB transaction; rate limiting; actual CUDY adapter, route isolation, TLS and offline ucode/BusyBox cross-language contract tests. No public endpoint. Reference tests are not deployment or cross-repo acceptance.
+HTTP routes and actual status mapping; full durable sample/incident integration (registry and session/last_seen adapter candidate in SNT-020A); rate limiting; actual CUDY adapter, route isolation, TLS and offline ucode/BusyBox cross-language contract tests. No public endpoint. Reference tests are not deployment or cross-repo acceptance.
 
 
 ## Response and error contract

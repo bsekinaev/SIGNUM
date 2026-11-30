@@ -10,6 +10,8 @@ readme = "README.md"
 requires-python = ">=3.13,<3.14"
 license = "MIT"
 dependencies = [
+    "alembic>=1.15,<2",
+    "sqlalchemy>=2.0,<3",
     "fastapi>=0.115,<1",
     "pydantic>=2.10,<3",
     "pydantic-settings>=2.7,<3",
