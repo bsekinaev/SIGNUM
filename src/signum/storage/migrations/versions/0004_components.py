@@ -25,6 +25,7 @@ def upgrade() -> None:
             component TEXT NOT NULL,
             boot_id TEXT NOT NULL,
             checked_uptime INTEGER NOT NULL CHECK (checked_uptime >= 0),
+            sample_id TEXT NOT NULL,
             PRIMARY KEY(gateway_id,component)
         ) WITHOUT ROWID
     """)

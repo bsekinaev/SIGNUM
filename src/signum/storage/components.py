@@ -71,6 +71,17 @@ def _advance(
         _clear(conn, gateway, category)
         prior = None
     if not fresh:
+        if prior is not None:
+            execute(
+                conn,
+                """
+                UPDATE component_streaks SET expires_ms=min(expires_ms,:expiry)
+                WHERE gateway_id=:id AND category=:category
+                """,
+                expiry=expiry,
+                id=gateway,
+                category=category,
+            )
         return
     count = 1 if prior is None else int(prior["count"]) + 1
     threshold = FAIL_THRESHOLD if direction == "FAIL" else RECOVERY_THRESHOLD
@@ -118,15 +129,16 @@ def _ordered(
     execute(
         conn,
         """
-        INSERT INTO component_watermarks(gateway_id,component,boot_id,checked_uptime)
-        VALUES (:id,:component,:boot,:checked)
+        INSERT INTO component_watermarks(gateway_id,component,boot_id,checked_uptime,sample_id)
+        VALUES (:id,:component,:boot,:checked,:sample)
         ON CONFLICT(gateway_id,component) DO UPDATE SET boot_id=excluded.boot_id,
-            checked_uptime=excluded.checked_uptime
+            checked_uptime=excluded.checked_uptime,sample_id=excluded.sample_id
         """,
         id=message.gateway_id,
         component=component,
         boot=message.boot_id,
         checked=checked,
+        sample=observation.sample.sample_id,
     )
     return True
 
@@ -151,10 +163,26 @@ def observe(
         expiry = int(evidence["expires_ms"]) if evidence and evidence["expires_ms"] else now
         status = str(evidence["status"]) if evidence and expiry > now else "UNKNOWN"
         is_new = component in newly_recorded
-        fresh = _ordered(conn, message, component, is_new and status in ("OK", "DOWN"))
-        # A newly seen but out-of-order identity is uncertain, not a distinct probe.
-        if is_new and not fresh and status in ("OK", "DOWN"):
-            status = "UNKNOWN"
+        fresh = _ordered(conn, message, component, is_new)
+        # Only the last ordered sample may contribute known evidence to correlation.
+        if status in ("OK", "DOWN"):
+            observation = getattr(message.observations, component)
+            watermark = row(
+                conn,
+                """
+                SELECT boot_id,sample_id FROM component_watermarks
+                WHERE gateway_id=:id AND component=:component
+                """,
+                id=gateway,
+                component=component,
+            )
+            if (
+                not isinstance(observation, KnownObservation)
+                or watermark is None
+                or watermark["boot_id"] != message.boot_id
+                or watermark["sample_id"] != observation.sample.sample_id
+            ):
+                status = "UNKNOWN"
         states[component] = status
         expiries[component] = expiry
         ordered[component] = fresh
@@ -165,9 +193,7 @@ def observe(
     # distinct and ordered in this same accepted heartbeat to advance.
     direction = None
     if states["wan"] == "OK" and all(states[c] in ("OK", "DOWN") for c in ("main", "torrent")):
-        direction = (
-            "FAIL" if states["main"] == states["torrent"] == "DOWN" else "OK"
-        )
+        direction = "FAIL" if states["main"] == states["torrent"] == "DOWN" else "OK"
     _advance(
         conn,
         gateway,

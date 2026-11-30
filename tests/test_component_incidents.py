@@ -60,9 +60,7 @@ def beat(
         boot_id=boot,
         uptime_seconds=300 + sample * 30 if uptime is None else uptime,
     )
-    for index, (component, status) in enumerate(
-        (("wan", wan), ("main", main), ("torrent", torrent))
-    ):
+    for index, (component, status) in enumerate((("wan", wan), ("main", main), ("torrent", torrent))):
         observation = {"status": status}
         if status in ("OK", "DOWN", "DEGRADED", "DISABLED"):
             payload["observations"][component] = {
@@ -187,3 +185,21 @@ def test_component_outbox_failure_rolls_back(
         conn.exec_driver_sql("DROP TRIGGER reject_component_outbox")
     assert store.ingest(token, body).status == "ACCEPTED"
     assert len(active(engine)) == 3
+
+
+def test_repeated_unordered_wan_never_confirms_both_vpn(
+    lab: tuple[Engine, AdmissionStore, Clock, str],
+) -> None:
+    engine, store, clock, token = lab
+    sid = store.open(token, wire(boot_id=BOOT)).session_id
+    for seq in range(1, 6):
+        body = json.loads(beat(store, token, sid, seq, seq))
+        if seq >= 2:
+            # WAN checked uptime regresses at seq=2, and then its ID repeats.
+            body["observations"]["wan"]["sample"] = {
+                "sample_id": "f" * 32,
+                "age_seconds": 40 + (seq - 2) * 20,
+            }
+        store.ingest(token, json.dumps(body).encode())
+        clock.now += 20_000
+    assert active(engine) == {"MAIN_VPN_DOWN", "TORRENT_VPN_DOWN"}
