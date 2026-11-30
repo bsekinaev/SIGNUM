@@ -93,9 +93,7 @@ class Receipt:
     sample_ids: tuple[tuple[str, str], ...] = ()
 
 
-def open_session(
-    principal: Principal, request: SessionRequest, epoch: str, now_ms: int
-) -> Session:
+def open_session(principal: Principal, request: SessionRequest, epoch: str, now_ms: int) -> Session:
     if principal.gateway_id != request.gateway_id:
         raise ProtocolError("UNAUTHORIZED")
     if now_ms < 0:
@@ -111,9 +109,7 @@ def open_session(
     )
 
 
-def _check(
-    state: Session, principal: Principal, epoch: str, now_ms: int, session_id: str
-) -> None:
+def _check(state: Session, principal: Principal, epoch: str, now_ms: int, session_id: str) -> None:
     if (
         principal.gateway_id != state.gateway_id
         or principal.generation != state.credential_generation

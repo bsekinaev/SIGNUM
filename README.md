@@ -14,7 +14,7 @@
 
 Первый интеграционный сценарий — [CUDY Home Gateway](https://github.com/bsekinaev/cudy-home-gateway) на OpenWrt. В дальнейшем архитектура предусматривает подключение серверов, сетевых устройств и других сервисов.
 
-> Статус: проектирование (pre-alpha). Серверное приложение, агент, публичный API и эксплуатационные гарантии ещё не реализованы. Инструкции установки появятся после проверки первого прототипа.
+> Статус: pre-alpha. Минимальный FastAPI scaffold и CI реализованы; heartbeat-протокол находится в разработке. Рабочие ingest API, агент, мониторинг и эксплуатационные гарантии ещё не реализованы.
 
 ## Зачем нужен SIGNUM
 
@@ -76,14 +76,14 @@ SIGNUM отвечает за серверный API, внешний watchdog и 
 | Участие | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Локальная разработка | [DEVELOPMENT.md](docs/DEVELOPMENT.md) |
 
-Следующий инженерный этап: [SNT-001 — каркас Python и CI](https://github.com/bsekinaev/SIGNUM/issues/2). [SNT-000A — read-only preflight](https://github.com/bsekinaev/SIGNUM/issues/1) выполняется отдельно, без изменений production.
+Каркас [SNT-001](https://github.com/bsekinaev/SIGNUM/issues/2) принят. Текущий этап: [SNT-010A — протокол heartbeat](https://github.com/bsekinaev/SIGNUM/issues/3), [контракт v1](contracts/v1/semantics.md). [SNT-000A — read-only preflight](https://github.com/bsekinaev/SIGNUM/issues/1) выполняется отдельно, без изменений production.
 
 ## Roadmap
 
 - [x] Название, репозиторий и MIT License.
 - [x] Концепция архитектуры и исходное ТЗ интеграции.
 - [x] Стартовая инженерная документация и backlog.
-- [ ] Каркас Python-приложения и CI.
+- [x] Каркас Python-приложения и CI.
 - [ ] Версионируемый протокол и модель сессий.
 - [ ] Heartbeat API, SQLite и Watchdog.
 - [ ] Incident Engine и Transactional Outbox.

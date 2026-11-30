@@ -149,9 +149,7 @@ def test_expired_unseen_heartbeat_and_renewal() -> None:
     assert old.nonce != fresh.nonce
     with pytest.raises(ProtocolError, match="^CHALLENGE_INVALID$"):
         accept_heartbeat(state, p, epoch, CHALLENGE_TTL_MS + 1, body)
-    assert accept_heartbeat(
-        state, p, epoch, CHALLENGE_TTL_MS + 2, body_for(state, fresh)
-    ).accepted
+    assert accept_heartbeat(state, p, epoch, CHALLENGE_TTL_MS + 2, body_for(state, fresh)).accepted
 
 
 def test_session_fencing_rotation_restart_and_clock() -> None:
