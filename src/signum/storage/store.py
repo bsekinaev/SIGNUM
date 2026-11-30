@@ -1,4 +1,4 @@
-"""Transactional admission adapter. Not a public HTTP API or Watchdog."""
+"""Transactional admission and internal monitoring adapter. No public HTTP API."""
 
 import re
 import secrets
@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Self
 
-from sqlalchemy import Connection, Engine, RowMapping, text
+from sqlalchemy import Connection, Engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from signum.protocol.admission import (
@@ -35,6 +35,9 @@ from signum.protocol.models import (
     SessionResponse,
     parse_wire,
 )
+from signum.storage import monitoring
+from signum.storage.sql import execute as _execute
+from signum.storage.sql import row as _row
 
 Clock = Callable[[], int]
 
@@ -57,14 +60,6 @@ def _writer(engine: Engine) -> Iterator[Connection]:
     except SQLAlchemyError:
         # Do not propagate SQL/parameters/credentials in application errors.
         raise ProtocolError("UNAVAILABLE") from None
-
-
-def _row(conn: Connection, sql: str, **params: object) -> RowMapping | None:
-    return conn.execute(text(sql), params).mappings().one_or_none()
-
-
-def _execute(conn: Connection, sql: str, **params: object) -> None:
-    conn.execute(text(sql), params)
 
 
 def _load_session(conn: Connection, gateway_id: str) -> Session:
@@ -149,6 +144,7 @@ class AdmissionStore:
             now = clock()
             if now < 0:
                 raise ProtocolError("CLOCK_INVALID")
+            previous = _row(conn, "SELECT epoch FROM admission_epoch WHERE singleton=1")
             _execute(
                 conn,
                 """
@@ -157,6 +153,9 @@ class AdmissionStore:
                 """,
                 epoch=epoch,
                 now=now,
+            )
+            monitoring.reset_epoch(
+                conn, epoch, now, str(previous["epoch"]) if previous is not None else None
             )
         return cls(engine, epoch, clock)
 
@@ -192,6 +191,9 @@ class AdmissionStore:
             now = self._now(conn)
             if _row(conn, "SELECT gateway_id FROM gateways WHERE gateway_id=:id", id=gateway_id):
                 raise ValueError("gateway already provisioned")
+            count = _row(conn, "SELECT count(*) AS n FROM gateways")
+            if count is None or int(count["n"]) >= monitoring.MAX_GATEWAYS:
+                raise ProtocolError("UNAVAILABLE")
             _execute(
                 conn,
                 """
@@ -201,6 +203,7 @@ class AdmissionStore:
                 id=gateway_id,
                 digest=token_digest(token),
             )
+            monitoring.initialize_gateway(conn, gateway_id, self.epoch, now)
             self._advance(conn, now)
         return token
 
@@ -236,6 +239,7 @@ class AdmissionStore:
                 id=gateway_id,
             )
             _execute(conn, "DELETE FROM sessions WHERE gateway_id=:id", id=gateway_id)
+            _execute(conn, "DELETE FROM component_evidence WHERE gateway_id=:id", id=gateway_id)
             self._advance(conn, now)
 
     def open(self, token: str, body: bytes) -> SessionResponse:
@@ -268,6 +272,7 @@ class AdmissionStore:
             state = _load_session(conn, message.gateway_id)
             receipt = accept_heartbeat(state, principal, self.epoch, now, body)
             if receipt.accepted:
+                monitoring.on_heartbeat(conn, message, receipt, self.epoch, now)
                 _save_session(conn, receipt.session)
                 _execute(
                     conn,
@@ -300,3 +305,23 @@ class AdmissionStore:
             if row is None or row["last_seen_epoch"] != self.epoch:
                 return None
             return int(row["last_seen_ms"])
+
+    def watchdog_tick(self) -> None:
+        with _writer(self.engine) as conn:
+            now = self._now(conn)
+            monitoring.tick(conn, self.epoch, now)
+            final_now = self._now(conn)
+            if final_now < now:
+                raise ProtocolError("CLOCK_INVALID")
+            self._advance(conn, final_now)
+
+    def snapshot(self, gateway_id: str) -> monitoring.Snapshot | None:
+        """Internal current view; evaluate deadline before returning reachability."""
+        with _writer(self.engine) as conn:
+            now = self._now(conn)
+            current = monitoring.snapshot(conn, gateway_id, self.epoch, now)
+            if current is not None:
+                monitoring.evaluate_deadline(conn, gateway_id, self.epoch, now)
+                current = monitoring.snapshot(conn, gateway_id, self.epoch, now)
+            self._advance(conn, now)
+            return current

@@ -32,7 +32,7 @@ def database_engine(path: Path) -> Engine:
     return engine
 
 
-def migrate(engine: Engine) -> None:
+def migrate(engine: Engine, revision: str = "head") -> None:
     """Explicit maintenance operation; never invoked implicitly by requests."""
     with engine.connect() as conn:
         mode: object = conn.exec_driver_sql("PRAGMA journal_mode=WAL").scalar_one()
@@ -44,7 +44,7 @@ def migrate(engine: Engine) -> None:
             cfg = Config()
             cfg.set_main_option("script_location", str(Path(__file__).with_name("migrations")))
             cfg.attributes["connection"] = conn
-            command.upgrade(cfg, "head")
+            command.upgrade(cfg, revision)
             conn.commit()
         except BaseException:
             conn.rollback()
