@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="300" viewBox="0 0 640 300" role="img" aria-labelledby="title desc">
+  <title id="title">SIGNUM — Every signal matters</title>
+  <desc id="desc">Mint green heartbeat inside concentric circles on a dark navy background.</desc>
+  <rect width="640" height="300" rx="20" fill="#101923"/>
+  <g fill="none" stroke="#61DFB6">
+    <circle cx="320" cy="105" r="68" stroke-width="2" opacity=".22"/>
+    <circle cx="320" cy="105" r="51" stroke-width="2.5" opacity=".5"/>
+    <path d="M243 105H281L299 67L321 141L342 89L357 105H397" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="320" y="229" fill="#EDF4F8" font-family="Arial,Helvetica,sans-serif" font-weight="700" font-size="48" letter-spacing="10" text-anchor="middle">SIGNUM</text>
+  <text x="320" y="263" fill="#91A8B8" font-family="Arial,Helvetica,sans-serif" font-size="13" letter-spacing="4" text-anchor="middle">EVERY SIGNAL MATTERS</text>
+</svg>
