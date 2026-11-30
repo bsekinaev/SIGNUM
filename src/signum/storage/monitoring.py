@@ -1,6 +1,7 @@
 """Reachability and sample transitions executed inside the admission writer lock."""
 
 import secrets
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from sqlalchemy import Connection
@@ -303,7 +304,9 @@ def on_heartbeat(
 
 
 def tick(conn: Connection, epoch: str, now: int) -> None:
-    ids = conn.exec_driver_sql("SELECT gateway_id FROM gateways WHERE enabled=1").scalars().all()
+    ids: Sequence[object] = (
+        conn.exec_driver_sql("SELECT gateway_id FROM gateways WHERE enabled=1").scalars().all()
+    )
     if len(ids) > MAX_GATEWAYS:
         raise ProtocolError("UNAVAILABLE")
     for gateway in ids:
