@@ -2,7 +2,7 @@
 
 Статус: scaffold, не production. Python 3.13, uv 0.10.0. Distribution: signum-monitoring; import/CLI: signum.
 
-После фиксации проверенного uv.lock:
+Установка из зафиксированного uv.lock:
 
 ```sh
 uv sync --locked --all-groups
@@ -14,7 +14,7 @@ uv run --locked signum check-config
 uv run --locked signum serve
 ```
 
-До коммита lock: разработчик может выполнить uv lock --python 3.13 и проверить diff, но сборка без tracked lock не является принятой. CI на Linux/Windows проверяет точный candidate SHA.
+При согласованном изменении зависимостей выполните uv lock --python 3.13, проверьте diff и закоммитьте uv.lock. CI отклоняет отсутствующий или устаревший lock. CI на Linux/Windows проверяет точный candidate SHA. Первоначальный lock разрешён реальным uv 0.10.0 в Linux CI run #1, а не составлен вручную.
 
 Локальный API слушает только 127.0.0.1:8000.
 - GET /health/live: 200, scope=api_process; только живость API.
