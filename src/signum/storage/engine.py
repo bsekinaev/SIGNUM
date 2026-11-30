@@ -35,7 +35,7 @@ def database_engine(path: Path) -> Engine:
 def migrate(engine: Engine) -> None:
     """Explicit maintenance operation; never invoked implicitly by requests."""
     with engine.connect() as conn:
-        mode = conn.exec_driver_sql("PRAGMA journal_mode=WAL").scalar_one()
+        mode: object = conn.exec_driver_sql("PRAGMA journal_mode=WAL").scalar_one()
         if mode != "wal":
             raise RuntimeError("SQLite WAL unavailable")
         conn.commit()
