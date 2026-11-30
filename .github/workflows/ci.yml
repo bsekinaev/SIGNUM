@@ -1,4 +1,4 @@
-name: Scaffold CI
+name: SIGNUM CI
 
 on:
   push:
@@ -45,3 +45,44 @@ jobs:
         run: uv run --locked pytest -q --cov=signum --cov-report=term-missing
       - name: CLI smoke
         run: uv run --locked signum check-config
+
+  native-contract:
+    name: CUDY-compatible ucode contract smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      UCODE_REV: 85922056ef7abeace3cca3ab28bc1ac2d88e31b1
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
+        with:
+          version: '0.10.0'
+          enable-cache: false
+      - name: Install locked environment
+        run: uv sync --locked --all-groups
+      - name: Install ucode build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config libjson-c-dev libmd-dev zlib1g-dev
+      - name: Build CUDY-pinned ucode revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none https://github.com/jow-/ucode.git /tmp/signum-ucode
+          git -C /tmp/signum-ucode checkout --detach "$UCODE_REV"
+          test "$(git -C /tmp/signum-ucode rev-parse HEAD)" = "$UCODE_REV"
+          cmake -S /tmp/signum-ucode -B /tmp/signum-ucode-build \
+            -DFS_SUPPORT=ON -DMATH_SUPPORT=ON -DSTRUCT_SUPPORT=ON \
+            -DUBUS_SUPPORT=OFF -DUCI_SUPPORT=OFF -DULOOP_SUPPORT=OFF \
+            -DNL80211_SUPPORT=OFF -DRESOLV_SUPPORT=OFF -DRTNL_SUPPORT=OFF
+          cmake --build /tmp/signum-ucode-build --parallel 2
+          sudo cmake --install /tmp/signum-ucode-build
+          sudo ldconfig
+      - name: Native wire interoperability smoke
+        run: uv run --locked python scripts/check_native_contract.py

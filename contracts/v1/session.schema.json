@@ -1,0 +1,32 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "gateway_id": {
+      "maxLength": 35,
+      "minLength": 35,
+      "pattern": "^gw_[0-9a-f]{32}$",
+      "title": "Gateway Id",
+      "type": "string"
+    },
+    "boot_id": {
+      "maxLength": 32,
+      "minLength": 32,
+      "pattern": "^[0-9a-f]{32}$",
+      "title": "Boot Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "gateway_id",
+    "boot_id"
+  ],
+  "title": "SessionRequest",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

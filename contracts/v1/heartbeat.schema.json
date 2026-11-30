@@ -1,0 +1,223 @@
+{
+  "$defs": {
+    "KnownObservation": {
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "enum": [
+            "OK",
+            "DOWN",
+            "DEGRADED",
+            "DISABLED"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "sample": {
+          "$ref": "#/$defs/Sample"
+        }
+      },
+      "required": [
+        "status",
+        "sample"
+      ],
+      "title": "KnownObservation",
+      "type": "object"
+    },
+    "Observations": {
+      "additionalProperties": false,
+      "properties": {
+        "wan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KnownObservation"
+            },
+            {
+              "$ref": "#/$defs/UnknownObservation"
+            }
+          ],
+          "title": "Wan"
+        },
+        "main": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KnownObservation"
+            },
+            {
+              "$ref": "#/$defs/UnknownObservation"
+            }
+          ],
+          "title": "Main"
+        },
+        "torrent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KnownObservation"
+            },
+            {
+              "$ref": "#/$defs/UnknownObservation"
+            }
+          ],
+          "title": "Torrent"
+        },
+        "dns": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KnownObservation"
+            },
+            {
+              "$ref": "#/$defs/UnknownObservation"
+            }
+          ],
+          "title": "Dns"
+        },
+        "health_core": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KnownObservation"
+            },
+            {
+              "$ref": "#/$defs/UnknownObservation"
+            }
+          ],
+          "title": "Health Core"
+        },
+        "lan_egress": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KnownObservation"
+            },
+            {
+              "$ref": "#/$defs/UnknownObservation"
+            }
+          ],
+          "title": "Lan Egress"
+        }
+      },
+      "required": [
+        "wan",
+        "main",
+        "torrent",
+        "dns",
+        "health_core",
+        "lan_egress"
+      ],
+      "title": "Observations",
+      "type": "object"
+    },
+    "Sample": {
+      "additionalProperties": false,
+      "properties": {
+        "sample_id": {
+          "maxLength": 32,
+          "minLength": 32,
+          "pattern": "^[0-9a-f]{32}$",
+          "title": "Sample Id",
+          "type": "string"
+        },
+        "age_seconds": {
+          "maximum": 120,
+          "minimum": 0,
+          "title": "Age Seconds",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sample_id",
+        "age_seconds"
+      ],
+      "title": "Sample",
+      "type": "object"
+    },
+    "UnknownObservation": {
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "enum": [
+            "UNKNOWN",
+            "STALE"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "title": "UnknownObservation",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "gateway_id": {
+      "maxLength": 35,
+      "minLength": 35,
+      "pattern": "^gw_[0-9a-f]{32}$",
+      "title": "Gateway Id",
+      "type": "string"
+    },
+    "boot_id": {
+      "maxLength": 32,
+      "minLength": 32,
+      "pattern": "^[0-9a-f]{32}$",
+      "title": "Boot Id",
+      "type": "string"
+    },
+    "session_id": {
+      "maxLength": 64,
+      "minLength": 64,
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Session Id",
+      "type": "string"
+    },
+    "challenge": {
+      "maxLength": 64,
+      "minLength": 64,
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Challenge",
+      "type": "string"
+    },
+    "sequence": {
+      "maximum": 9007199254740991,
+      "minimum": 1,
+      "title": "Sequence",
+      "type": "integer"
+    },
+    "gateway_version": {
+      "maxLength": 32,
+      "minLength": 1,
+      "pattern": "^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$",
+      "title": "Gateway Version",
+      "type": "string"
+    },
+    "uptime_seconds": {
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "title": "Uptime Seconds",
+      "type": "integer"
+    },
+    "observations": {
+      "$ref": "#/$defs/Observations"
+    }
+  },
+  "required": [
+    "schema_version",
+    "gateway_id",
+    "boot_id",
+    "session_id",
+    "challenge",
+    "sequence",
+    "gateway_version",
+    "uptime_seconds",
+    "observations"
+  ],
+  "title": "Heartbeat",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}
