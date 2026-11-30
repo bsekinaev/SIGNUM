@@ -74,6 +74,7 @@ SIGNUM отвечает за серверный API, внешний watchdog и 
 | Аудит инфраструктуры | [PREFLIGHT.md](docs/PREFLIGHT.md) |
 | Архитектурные решения | [ADR](docs/adr/) |
 | Участие | [CONTRIBUTING.md](CONTRIBUTING.md) |
+| Локальная разработка | [DEVELOPMENT.md](docs/DEVELOPMENT.md) |
 
 Следующий инженерный этап: [SNT-001 — каркас Python и CI](https://github.com/bsekinaev/SIGNUM/issues/2). [SNT-000A — read-only preflight](https://github.com/bsekinaev/SIGNUM/issues/1) выполняется отдельно, без изменений production.
 
