@@ -74,7 +74,12 @@ def queue_health(store: AdmissionStore, channel: Channel) -> QueueHealth:
                 """,
                 (channel, store.epoch, store.epoch, now, now - OVERDUE_MS),
             ).one()
-            return QueueHealth(*(int(value) for value in (*values, *schedule)))
+            counts: list[int] = []
+            for value in (*values, *schedule):
+                if type(value) is not int or value < 0:
+                    raise ProtocolError("UNAVAILABLE")
+                counts.append(value)
+            return QueueHealth(*counts)
     except SQLAlchemyError:
         raise ProtocolError("UNAVAILABLE") from None
 
