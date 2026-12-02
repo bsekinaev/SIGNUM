@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -107,12 +108,10 @@ class Lab:
 
     def query(self, statement: str) -> list[tuple[Any, ...]]:
         # Independently inspect committed storage, never mutate its contents.
-        with sqlite3.connect(self.db.resolve().as_uri() + "?mode=ro", uri=True) as db:
+        with closing(sqlite3.connect(self.db.resolve().as_uri() + "?mode=ro", uri=True)) as db:
             return db.execute(statement).fetchall()
 
-    def post(
-        self, operation: str, payload: dict[str, Any], status: int = 200
-    ) -> dict[str, Any]:
+    def post(self, operation: str, payload: dict[str, Any], status: int = 200) -> dict[str, Any]:
         actual, result = self.request("/api/v1/" + operation, json.dumps(payload).encode())
         assert actual == status, (operation, actual, status)
         return result
@@ -123,9 +122,7 @@ class Lab:
         )
         return str(response["session_id"])
 
-    def beat(
-        self, sid: str, seq: int, sample: int | None, vpn: str = "DOWN"
-    ) -> bytes:
+    def beat(self, sid: str, seq: int, sample: int | None, vpn: str = "DOWN") -> bytes:
         challenge = self.post(
             "challenge",
             {"schema_version": 1, "gateway_id": GATEWAY, "session_id": sid, "sequence": seq},
@@ -158,8 +155,7 @@ class Lab:
 
     def active(self) -> set[str]:
         return {
-            str(row[0])
-            for row in self.query("SELECT category FROM incidents WHERE state='OPEN'")
+            str(row[0]) for row in self.query("SELECT category FROM incidents WHERE state='OPEN'")
         }
 
     def wait_state(self, expected: str, timeout: float) -> None:
@@ -210,9 +206,7 @@ def run(lab: Lab) -> None:
     # No HTTP heartbeats or store calls: the real independent watchdog must do all work.
     lab.wait_state("SUSPECT", 70)
     lab.wait_state("LOST", 50)
-    detected = int(
-        lab.query("SELECT observed_ms FROM reachability_events WHERE kind='LOST'")[0][0]
-    )
+    detected = int(lab.query("SELECT observed_ms FROM reachability_events WHERE kind='LOST'")[0][0])
     delay = detected - last_seen
     assert 100_000 <= delay <= 105_000, delay
     assert lab.active() == {"REACHABILITY_LOST"}
