@@ -3,6 +3,7 @@
 import json
 import os
 import stat
+import sys
 from pathlib import Path
 from typing import cast
 
@@ -24,6 +25,8 @@ def _pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
 def _read(path: Path) -> dict[str, object]:
     # Parent directory must be trusted, owner-controlled and not writable by others.
     # The final component is opened without following symlinks; fstat checks the FD.
+    if sys.platform == "win32":
+        raise ValueError("provider secret files require POSIX permission checks")
     if os.name != "posix":
         raise ValueError("provider secret files require POSIX permission checks")
     try:

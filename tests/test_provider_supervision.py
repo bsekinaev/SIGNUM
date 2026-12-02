@@ -11,8 +11,10 @@ from signum.providers.secrets import load_email, load_telegram
 from signum.providers.supervisor import SupervisedProvider
 from signum.storage.delivery import DeliveryQueue, Lease, Result
 from signum.storage.delivery_health import ChannelLoop, queue_health
+from signum.storage.delivery_lifecycle import DeliveryLifecycle
 from signum.storage.engine import database_engine, migrate
 from signum.storage.store import AdmissionStore
+from signum.storage.worker import ProviderFatalError
 
 GATEWAY = "gw_" + "a" * 32
 LEASE = Lease(
@@ -151,4 +153,79 @@ def test_queue_health_and_channel_progress(tmp_path: Path) -> None:
         assert queue_health(store, "email").accepted == 1
         assert queue_health(store, "telegram").pending == 1
     finally:
+        engine.dispose()
+
+
+def test_fatal_channel_cannot_restart(tmp_path: Path) -> None:
+    engine = database_engine(tmp_path / "fatal.sqlite3")
+    try:
+        migrate(engine)
+        clock = Clock()
+        store = AdmissionStore.activate(engine, clock)
+        store.provision(GATEWAY)
+        clock.now += 100_000
+        store.watchdog_tick()
+        queue = DeliveryQueue(store)
+
+        class FatalProvider:
+            def deliver(self, lease: Lease) -> Result:
+                raise ProviderFatalError("synthetic unreaped child")
+
+        loop = ChannelLoop(queue, "email", FatalProvider())
+        with pytest.raises(RuntimeError, match="delivery loop failed"):
+            loop.run(Event())
+        assert loop.progress().failed
+        assert queue_health(store, "email").inflight == 1
+        with pytest.raises(RuntimeError, match="operator intervention"):
+            loop.run(Event())
+        assert queue_health(store, "telegram").pending == 1
+    finally:
+        engine.dispose()
+
+
+def test_independent_lifecycle_and_bounded_stop(tmp_path: Path) -> None:
+    engine = database_engine(tmp_path / "lifecycle.sqlite3")
+    release = Event()
+    entered = Event()
+    email_sent = Event()
+    lifecycle: DeliveryLifecycle | None = None
+    try:
+        migrate(engine)
+        clock = Clock()
+        store = AdmissionStore.activate(engine, clock)
+        store.provision(GATEWAY)
+        clock.now += 100_000
+        store.watchdog_tick()
+
+        class BlockedProvider:
+            def deliver(self, lease: Lease) -> Result:
+                entered.set()
+                if not release.wait(15):
+                    return Result("UNKNOWN")
+                return Result("ACCEPTED")
+
+        class IndependentProvider:
+            def deliver(self, lease: Lease) -> Result:
+                email_sent.set()
+                return Result("ACCEPTED")
+
+        lifecycle = DeliveryLifecycle(
+            DeliveryQueue(store),
+            {"telegram": BlockedProvider(), "email": IndependentProvider()},
+        )
+        lifecycle.start()
+        assert entered.wait(10)
+        assert email_sent.wait(10)
+        assert not lifecycle.stop(timeout_seconds=0)
+        release.set()
+        assert lifecycle.stop(timeout_seconds=10)
+        assert queue_health(store, "email").accepted == 1
+        assert queue_health(store, "telegram").accepted == 1
+        assert all(not progress.running for progress in lifecycle.progress().values())
+        with pytest.raises(RuntimeError, match="single use"):
+            lifecycle.start()
+    finally:
+        release.set()
+        if lifecycle is not None:
+            assert lifecycle.stop(timeout_seconds=20)
         engine.dispose()

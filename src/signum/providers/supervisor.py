@@ -74,13 +74,16 @@ class SupervisedProvider:
         finally:
             sender.close()
             receiver.close()
-            if started and process.is_alive():
-                process.terminate()
-                process.join(REAP_SECONDS)
-                if process.is_alive():
-                    process.kill()
+            try:
+                if started and process.is_alive():
+                    process.terminate()
                     process.join(REAP_SECONDS)
-                if process.is_alive():
-                    # Fail closed; do not run another provider call in this channel.
-                    raise ProviderFatalError("provider process could not be reaped")
-            process.close()
+                    if process.is_alive():
+                        process.kill()
+                        process.join(REAP_SECONDS)
+                    if process.is_alive():
+                        raise RuntimeError("child still alive")
+                process.close()
+            except (OSError, RuntimeError, ValueError):
+                # If cleanup cannot be verified, no more sends in this channel.
+                raise ProviderFatalError("provider process cleanup failed") from None

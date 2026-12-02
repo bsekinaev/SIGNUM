@@ -88,8 +88,9 @@ class ChannelLoop:
         with self._lock:
             if self._running:
                 raise RuntimeError("channel loop already running")
+            if self._failed:
+                raise RuntimeError("failed channel requires operator intervention")
             self._running = True
-            self._failed = False
             self._last_progress = None
         try:
             while not stop.is_set():
