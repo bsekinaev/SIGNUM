@@ -229,3 +229,32 @@ def test_independent_lifecycle_and_bounded_stop(tmp_path: Path) -> None:
         if lifecycle is not None:
             assert lifecycle.stop(timeout_seconds=20)
         engine.dispose()
+
+
+def test_queue_health_schedule_age(tmp_path: Path) -> None:
+    engine = database_engine(tmp_path / "overdue.sqlite3")
+    try:
+        migrate(engine)
+        clock = Clock()
+        store = AdmissionStore.activate(engine, clock)
+        store.provision(GATEWAY)
+        clock.now += 100_000
+        store.watchdog_tick()
+        health = queue_health(store, "email")
+        assert (health.due, health.overdue, health.unknown_schedule_age) == (1, 0, 0)
+        clock.now += 60_000
+        assert queue_health(store, "email").overdue == 1
+        queue = DeliveryQueue(store)
+        lease = queue.claim("email")
+        assert lease is not None
+        assert queue.finish(lease, Result("RETRY", 90_000))
+        assert queue_health(store, "email").due == 0
+        clock.now += 90_000
+        assert queue_health(store, "email").due == 1
+        assert queue_health(store, "email").overdue == 0
+        replacement = AdmissionStore.activate(engine, clock)
+        health = queue_health(replacement, "email")
+        assert health.due == 0 and health.unknown_schedule_age == 1
+        assert queue_health(replacement, "telegram").unknown_schedule_age == 1
+    finally:
+        engine.dispose()

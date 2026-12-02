@@ -59,5 +59,7 @@ class DeliveryLifecycle:
         deadline = time.monotonic() + timeout_seconds
         for thread in threads:
             thread.join(max(0.0, deadline - time.monotonic()))
-        # False means the caller MUST NOT dispose DB or start replacement loops.
-        return all(not thread.is_alive() for thread in threads)
+        # A failed loop may have an unreaped child even after its thread exits.
+        return all(not thread.is_alive() for thread in threads) and all(
+            not progress.failed for progress in self.progress().values()
+        )

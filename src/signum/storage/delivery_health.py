@@ -12,6 +12,7 @@ from signum.storage.store import AdmissionStore
 from signum.storage.worker import Provider, run_once
 
 MAX_PROGRESS_AGE_SECONDS = 40.0
+OVERDUE_MS = 60_000
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,9 @@ class QueueHealth:
     terminal_unknown: int
     permanent_failures: int
     accepted: int
+    due: int
+    overdue: int
+    unknown_schedule_age: int
 
 
 def queue_health(store: AdmissionStore, channel: Channel) -> QueueHealth:
@@ -29,6 +33,7 @@ def queue_health(store: AdmissionStore, channel: Channel) -> QueueHealth:
         raise ValueError("invalid channel")
     try:
         with store.engine.connect() as conn:
+            conn.exec_driver_sql("BEGIN")
             now = store._now(conn)
             values = conn.exec_driver_sql(
                 """
@@ -45,7 +50,31 @@ def queue_health(store: AdmissionStore, channel: Channel) -> QueueHealth:
                 """,
                 (store.epoch, now, channel),
             ).one()
-            return QueueHealth(*(int(value) for value in values))
+            schedule = conn.exec_driver_sql(
+                """
+                WITH pending AS (
+                    SELECT o.state,o.schedule_epoch,o.due_ms,e.epoch,e.observed_ms
+                    FROM notification_outbox o JOIN incident_events e USING(event_id)
+                    WHERE o.channel=? AND (
+                        o.state IN ('QUEUED','RETRY')
+                        OR (o.state='UNKNOWN' AND o.due_ms IS NOT NULL)
+                    )
+                ), ages AS (
+                    SELECT CASE
+                        WHEN state='QUEUED' AND epoch=? THEN observed_ms
+                        WHEN state!='QUEUED' AND schedule_epoch=? THEN due_ms
+                        ELSE NULL END AS eligible_ms,
+                        state FROM pending
+                )
+                SELECT
+                    count(CASE WHEN state='QUEUED' OR eligible_ms<=? THEN 1 END),
+                    count(CASE WHEN eligible_ms<=? THEN 1 END),
+                    count(CASE WHEN eligible_ms IS NULL THEN 1 END)
+                FROM ages
+                """,
+                (channel, store.epoch, store.epoch, now, now - OVERDUE_MS),
+            ).one()
+            return QueueHealth(*(int(value) for value in (*values, *schedule)))
     except SQLAlchemyError:
         raise ProtocolError("UNAVAILABLE") from None
 
