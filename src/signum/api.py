@@ -1,12 +1,15 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Response, status
 from pydantic import BaseModel
 
 from signum.ingestion import install_ingestion
+from signum.providers.config import configured_providers
 from signum.runtime import LocalRuntime
 from signum.settings import Settings
+from signum.storage.delivery import Channel
+from signum.storage.worker import Provider
 
 
 class LiveResponse(BaseModel):
@@ -19,8 +22,19 @@ class ReadyResponse(BaseModel):
     reason: str = "monitoring_not_implemented"
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    test_providers: Mapping[Channel, Provider] | None = None,
+) -> FastAPI:
     config = settings if settings is not None else Settings()
+    if test_providers is not None and (
+        config.environment != "test"
+        or not config.enable_local_ingest
+        or config.telegram_secret_file is not None
+        or config.email_secret_file is not None
+    ):
+        raise ValueError("injected providers require isolated test mode")
     development = config.environment != "production"
     runtime: LocalRuntime | None = None
 
@@ -30,7 +44,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if config.enable_local_ingest:
             if config.database_path is None:
                 raise RuntimeError("explicit database required")
-            runtime = await LocalRuntime.start(config.database_path)
+            providers = (
+                test_providers if test_providers is not None else configured_providers(config)
+            )
+            runtime = await LocalRuntime.start(config.database_path, providers)
             app.state.runtime = runtime
         try:
             yield
@@ -66,8 +83,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return ReadyResponse()
         if not await runtime.ready():
             return ReadyResponse(reason="monitoring_unavailable")
+        if not runtime.delivery_ready():
+            return ReadyResponse(reason="delivery_unavailable")
         response.status_code = 200
-        return ReadyResponse(status="ready", reason="local_ingestion_only")
+        reason = "local_ingestion_only" if runtime.delivery is None else "local_delivery_enabled"
+        return ReadyResponse(status="ready", reason=reason)
 
     if config.enable_local_ingest:
         install_ingestion(app, lambda: runtime)
