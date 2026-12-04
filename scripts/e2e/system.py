@@ -1,0 +1,250 @@
+"""Black-box process/socket qualification. No TestClient, fake clock or provider traffic."""
+
+import http.client
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import closing
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[2]
+GATEWAY = "gw_" + "a" * 32
+BOOT = "b" * 32
+PORT = 8000
+NAMES = ("wan", "main", "torrent", "dns", "health_core", "lan_egress")
+
+
+def report(case: str, **values: object) -> None:
+    print(json.dumps({"case": case, "result": "PASS", **values}), flush=True)
+
+
+class Lab:
+    def __init__(self, path: Path) -> None:
+        self.db = path / "lab.sqlite3"
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("SIGNUM_")}
+        self.env.update(SIGNUM_ENVIRONMENT="test", SIGNUM_DATABASE_PATH=str(self.db))
+        self.proc: subprocess.Popen[bytes] | None = None
+        self.token = ""
+        self.start_time = time.monotonic()
+
+    def cli(self, *args: str) -> str:
+        result = subprocess.run(
+            [sys.executable, "-m", "signum", *args],
+            env=self.env,
+            cwd=ROOT,
+            capture_output=True,
+            timeout=30,
+            check=True,
+        )
+        return result.stdout.decode().strip()
+
+    def setup(self) -> None:
+        self.cli("init-db", str(self.db))
+        self.token = self.cli("provision", str(self.db), GATEWAY)
+        assert len(self.token) == 43
+
+    def request(
+        self, path: str, body: bytes | None = None, *, token: str | None = None
+    ) -> tuple[int, dict[str, Any]]:
+        conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=5)
+        try:
+            headers = {}
+            if body is not None:
+                headers = {
+                    "Authorization": "Bearer " + (self.token if token is None else token),
+                    "Content-Type": "application/json",
+                }
+            conn.request("GET" if body is None else "POST", path, body=body, headers=headers)
+            response = conn.getresponse()
+            raw = response.read(8193)
+            assert len(raw) <= 8192
+            return response.status, json.loads(raw)
+        finally:
+            conn.close()
+
+    def launch(self) -> None:
+        assert self.proc is None
+        # The dedicated CI runner owns loopback; refuse to touch an existing listener.
+        probe = http.client.HTTPConnection("127.0.0.1", PORT, timeout=1)
+        try:
+            probe.connect()
+        except ConnectionRefusedError:
+            pass
+        else:
+            raise RuntimeError("loopback port already occupied")
+        finally:
+            probe.close()
+        self.proc = subprocess.Popen(
+            [sys.executable, "-m", "signum", "serve"],
+            cwd=ROOT,
+            env=self.env | {"SIGNUM_ENABLE_LOCAL_INGEST": "true"},
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            assert self.proc.poll() is None, "server exited during startup"
+            try:
+                status, body = self.request("/health/ready")
+                if status == 200 and body.get("reason") == "local_ingestion_only":
+                    return
+            except (OSError, http.client.HTTPException):
+                pass
+            time.sleep(0.25)
+        raise AssertionError("server did not become ready")
+
+    def kill(self) -> None:
+        if self.proc is not None:
+            if self.proc.poll() is None:
+                self.proc.kill()
+            self.proc.wait(timeout=10)
+            self.proc = None
+
+    def query(self, statement: str) -> list[tuple[Any, ...]]:
+        # Independently inspect committed storage, never mutate its contents.
+        with closing(sqlite3.connect(self.db.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            return db.execute(statement).fetchall()
+
+    def post(self, operation: str, payload: dict[str, Any], status: int = 200) -> dict[str, Any]:
+        actual, result = self.request("/api/v1/" + operation, json.dumps(payload).encode())
+        assert actual == status, (operation, actual, status)
+        return result
+
+    def session(self) -> str:
+        response = self.post(
+            "session", {"schema_version": 1, "gateway_id": GATEWAY, "boot_id": BOOT}
+        )
+        return str(response["session_id"])
+
+    def beat(self, sid: str, seq: int, sample: int | None, vpn: str = "DOWN") -> bytes:
+        challenge = self.post(
+            "challenge",
+            {"schema_version": 1, "gateway_id": GATEWAY, "session_id": sid, "sequence": seq},
+        )
+        observations: dict[str, Any] = {name: {"status": "UNKNOWN"} for name in NAMES}
+        if sample is not None:
+            for i, name in enumerate(NAMES[:4]):
+                observations[name] = {
+                    "status": vpn if name in ("main", "torrent") else "OK",
+                    "sample": {"sample_id": f"{sample * 16 + i:032x}", "age_seconds": 0},
+                }
+        body = json.dumps(
+            {
+                "schema_version": 1,
+                "gateway_id": GATEWAY,
+                "boot_id": BOOT,
+                "session_id": sid,
+                "challenge": challenge["challenge"],
+                "sequence": seq,
+                "gateway_version": "1.0.0-rc.3",
+                "uptime_seconds": 300 + int(time.monotonic() - self.start_time),
+                "observations": observations,
+            }
+        ).encode()
+        assert self.request("/api/v1/heartbeat", body) == (
+            200,
+            {"schema_version": 1, "sequence": seq, "status": "ACCEPTED"},
+        )
+        return body
+
+    def active(self) -> set[str]:
+        return {
+            str(row[0]) for row in self.query("SELECT category FROM incidents WHERE state='OPEN'")
+        }
+
+    def wait_state(self, expected: str, timeout: float) -> None:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            assert self.proc is not None and self.proc.poll() is None
+            if self.query("SELECT state FROM reachability") == [(expected,)]:
+                return
+            time.sleep(0.5)
+        raise AssertionError(f"reachability did not become {expected}")
+
+
+def run(lab: Lab) -> None:
+    lab.setup()
+    lab.launch()
+    report("E2E-01", boundary="real CLI migration, provision, Uvicorn TCP startup")
+    assert lab.request("/api/v1/session", b"{}", token="bad")[0] == 401
+    assert lab.request("/api/v1/session", b"x" * 8193)[0] == 413
+    assert lab.request("/api/v1/session", b"{")[0] == 400
+    assert lab.query("SELECT last_seen_ms FROM gateways") == [(None,)]
+    report("E2E-02", boundary="real HTTP rejection without liveness")
+    sid = lab.session()
+    first = lab.beat(sid, 1, 1)
+    before = lab.query("SELECT last_seen_ms FROM gateways")
+    assert lab.request("/api/v1/heartbeat", first)[1]["status"] == "DUPLICATE"
+    assert lab.query("SELECT last_seen_ms FROM gateways") == before
+    assert lab.request("/api/v1/heartbeat", first + b" ")[0] == 409
+    report("E2E-03", boundary="exact replay and conflict over TCP")
+    for seq, sample in ((2, 1), (3, 2), (4, 3)):
+        time.sleep(1.2)
+        lab.beat(sid, seq, sample)
+        if seq < 4:
+            assert not lab.active()
+    assert lab.active() == {"MAIN_VPN_DOWN", "TORRENT_VPN_DOWN", "BOTH_VPN_DOWN"}
+    assert lab.query("SELECT count(*) FROM notification_outbox") == [(4,)]
+    report("E2E-04", boundary="distinct samples to committed component incidents/outbox")
+    for seq, sample in ((5, 4), (6, 5)):
+        time.sleep(1.2)
+        lab.beat(sid, seq, sample, "OK")
+        if seq == 5:
+            assert len(lab.active()) == 3
+    assert not lab.active()
+    assert lab.query(
+        "SELECT state,count(*) FROM notification_outbox GROUP BY state ORDER BY state"
+    ) == [("COALESCED", 4), ("QUEUED", 4)]
+    report("E2E-05", boundary="recovery and stale OPEN coalescing")
+    last_seen = int(lab.query("SELECT last_seen_ms FROM gateways")[0][0])
+    # No HTTP heartbeats or store calls: the real independent watchdog must do all work.
+    lab.wait_state("SUSPECT", 70)
+    lab.wait_state("LOST", 50)
+    detected = int(lab.query("SELECT observed_ms FROM reachability_events WHERE kind='LOST'")[0][0])
+    delay = detected - last_seen
+    assert 100_000 <= delay <= 105_000, delay
+    assert lab.active() == {"REACHABILITY_LOST"}
+    outage = lab.query("SELECT outage_id FROM reachability")[0][0]
+    report("E2E-06", detection_ms=delay, boundary="real 100s watchdog and durable outage")
+    gap = int(lab.query("SELECT gap_count FROM reachability")[0][0])
+    lab.kill()
+    lab.launch()
+    assert lab.query("SELECT outage_id FROM reachability") == [(outage,)]
+    assert lab.query("SELECT gap_count FROM reachability") == [(gap + 1,)]
+    assert lab.post(
+        "challenge",
+        {"schema_version": 1, "gateway_id": GATEWAY, "session_id": sid, "sequence": 7},
+        status=409,
+    )["code"] in ("SESSION_FENCED", "SESSION_EXPIRED")
+    sid = lab.session()
+    lab.beat(sid, 1, None)
+    assert lab.query("SELECT state FROM reachability") == [("RECOVERING",)]
+    time.sleep(1.2)
+    lab.beat(sid, 2, None)
+    assert lab.query("SELECT state FROM reachability") == [("ONLINE",)]
+    assert not lab.active()
+    assert lab.query("SELECT DISTINCT status FROM component_evidence") == [("UNKNOWN",)]
+    assert lab.query("SELECT count(*) FROM reachability_events") == [(2,)]
+    assert lab.query("PRAGMA integrity_check") == [("ok",)]
+    assert lab.query("PRAGMA foreign_key_check") == []
+    report("E2E-07", boundary="actual process kill/restart, epoch fence, same outage recovery")
+
+
+def main() -> None:
+    with tempfile.TemporaryDirectory(prefix="signum-e2e-") as directory:
+        lab = Lab(Path(directory))
+        try:
+            run(lab)
+        finally:
+            lab.kill()
+    print("SYSTEM_E2E_RESULT=PASS", flush=True)
+
+
+if __name__ == "__main__":
+    main()

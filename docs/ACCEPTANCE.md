@@ -26,3 +26,20 @@
 
 Preliminary timing target: deadline 100s since last fresh accepted heartbeat; watchdog <=5s and first attempt <=115s healthy infrastructure. No claim of recipient delivery latency. Report detection vs provider acceptance vs actual receipt separately.
 Production fault injection prohibited without owner-approved safe procedure; destructive faults only isolated LAB. No release until critical gates passed, owner GO, compatible CUDY evidence and documented limitations. A delayed catch-up is not equivalent to independent alarm. If direct route or independent recipient path fails, feature BLOCKED. No false PASS from mocks. [HG-105](https://github.com/bsekinaev/cudy-home-gateway/issues/52).
+
+
+## System E2E gate (owner requirement 03.12.2026)
+
+Unit count and TestClient integration do not establish end-to-end readiness. New mandatory release evidence: independent real process/socket tests using the installed CLI, unmodified watchdog deadlines, file-backed SQLite and an isolated temporary database. Run `uv run --locked python scripts/e2e/system.py` on an isolated machine with loopback port 8000 free. Dedicated CI job records exact source and JSON PASS records. A failed or missing system job blocks promotion; branch protection itself must be configured separately.
+
+| ID | Real boundary | Evidence required |
+|---|---|---|
+| E2E-01 | CLI init/provision, Uvicorn, actual TCP readiness | fresh isolated DB |
+| E2E-02 | invalid token/body through TCP | 401/413/400, no last_seen |
+| E2E-03 | exact replay/conflict | duplicate does not refresh, conflict 409 |
+| E2E-04 | distinct synthetic source samples over HTTP | actual component incidents + outbox |
+| E2E-05 | recovery through HTTP | obsolete OPEN coalesced, recovery queued |
+| E2E-06 | no heartbeat for real 100 seconds | watchdog alone commits LOST, measured 100–105s since last accepted heartbeat |
+| E2E-07 | actual server process kill and restart | old session rejected, same episode, two fresh beats recover, integrity checks |
+
+This is server system E2E through durable outbox, not full physical E2E: gateway source is synthetic, HTTP is loopback, real provider workers not wired, no Telegram/SMTP external receipt. All initial statuses NOT_TESTED until exact-SHA run finishes. Next boundaries: real supervised workers against local network test services; native CUDY agent against server over TLS; isolated physical router with real WAN/MAIN/Torrent failure; external provider receipt with mobile VPN disabled; VPS/site isolation and rollback. Do not equate any previous unit or smoke PASS with these gates. No production fault injection.

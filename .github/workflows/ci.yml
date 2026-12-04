@@ -86,3 +86,26 @@ jobs:
           sudo ldconfig
       - name: Native wire interoperability smoke
         run: uv run --locked python scripts/check_native_contract.py
+
+  system-e2e:
+    name: System E2E (real TCP and process)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
+        with:
+          version: '0.10.0'
+          enable-cache: false
+      - name: Install locked environment
+        run: uv sync --locked --all-groups
+      - name: Record exact source
+        run: git rev-parse HEAD
+      - name: Execute real process and socket qualification
+        run: uv run --locked python scripts/e2e/system.py
