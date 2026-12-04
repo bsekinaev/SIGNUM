@@ -20,6 +20,8 @@ class Settings(BaseSettings):
             self.environment == "production" or self.database_path is None
         ):
             raise ValueError("local ingest requires development/test and an explicit database")
-        if (self.telegram_secret_file or self.email_secret_file) and not self.enable_local_ingest:
+        if (
+            self.telegram_secret_file is not None or self.email_secret_file is not None
+        ) and not self.enable_local_ingest:
             raise ValueError("delivery requires explicit local ingestion")
         return self

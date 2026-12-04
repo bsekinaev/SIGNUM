@@ -23,7 +23,8 @@ class DatabaseOwner:
 
     @classmethod
     def acquire(cls, path: Path) -> Self:
-        lock = path.resolve().with_suffix(path.suffix + ".owner.lock")
+        canonical = path.resolve()
+        lock = canonical.with_suffix(canonical.suffix + ".owner.lock")
         fd: int | None = None
         try:
             flags = os.O_CREAT | os.O_RDWR

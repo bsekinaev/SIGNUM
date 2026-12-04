@@ -76,7 +76,10 @@ class LocalRuntime:
             if providers:
                 runtime.delivery = DeliveryLifecycle(
                     DeliveryQueue(store),
-                    {channel: SupervisedProvider(provider) for channel, provider in providers.items()},
+                    {
+                        channel: SupervisedProvider(provider)
+                        for channel, provider in providers.items()
+                    },
                 )
                 runtime.delivery.start()
             return runtime
