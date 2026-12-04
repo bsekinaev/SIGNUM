@@ -31,6 +31,7 @@ class Lab:
         self.proc: subprocess.Popen[bytes] | None = None
         self.token = ""
         self.start_time = time.monotonic()
+        self.ready_reason = "local_ingestion_only"
 
     def cli(self, *args: str) -> str:
         result = subprocess.run(
@@ -92,7 +93,7 @@ class Lab:
             assert self.proc.poll() is None, "server exited during startup"
             try:
                 status, body = self.request("/health/ready")
-                if status == 200 and body.get("reason") == "local_ingestion_only":
+                if status == 200 and body.get("reason") == self.ready_reason:
                     return
             except (OSError, http.client.HTTPException):
                 pass

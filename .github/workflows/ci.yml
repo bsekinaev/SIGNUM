@@ -109,3 +109,6 @@ jobs:
         run: git rev-parse HEAD
       - name: Execute real process and socket qualification
         run: uv run --locked python scripts/e2e/system.py
+
+      - name: Execute SMTP TLS delivery qualification
+        run: uv run --locked python scripts/e2e/smtp_delivery.py
