@@ -147,6 +147,7 @@ def main() -> None:
                 )
                 secret.chmod(0o600)
                 lab.env.update(
+                    SIGNUM_ENABLE_LOCAL_INGEST="true",
                     SIGNUM_EMAIL_SECRET_FILE=str(secret),
                     SSL_CERT_FILE=str(cert),
                 )
@@ -156,8 +157,8 @@ def main() -> None:
                 # Supported offline administration cannot fence an active runtime.
                 try:
                     lab.cli("init-db", str(lab.db))
-                except subprocess.CalledProcessError:
-                    pass
+                except subprocess.CalledProcessError as exc:
+                    assert b"database owner unavailable" in exc.stderr
                 else:
                     raise AssertionError("concurrent offline CLI acquired active database")
                 report("DEL-E2E-02", boundary="cross-process database ownership")
