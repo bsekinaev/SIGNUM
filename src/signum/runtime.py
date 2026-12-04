@@ -58,9 +58,7 @@ class LocalRuntime:
         self.task: asyncio.Task[None] | None = None
 
     @classmethod
-    async def start(
-        cls, path: Path, providers: Mapping[Channel, Provider] | None = None
-    ) -> Self:
+    async def start(cls, path: Path, providers: Mapping[Channel, Provider] | None = None) -> Self:
         if not path.is_file():
             raise RuntimeError("initialize database explicitly before starting")
         owner = DatabaseOwner.acquire(path)
