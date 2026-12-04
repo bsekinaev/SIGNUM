@@ -5,9 +5,11 @@ from pathlib import Path
 import uvicorn
 
 from signum.api import create_app
+from signum.providers.config import configured_providers
 from signum.runtime import require_database
 from signum.settings import Settings
 from signum.storage.engine import database_engine, migrate
+from signum.storage.owner import DatabaseOwner
 from signum.storage.store import AdmissionStore
 
 
@@ -27,17 +29,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command in ("init-db", "provision"):
         if settings.environment == "production":
             parser.error("local administration disabled in production")
-        engine = (
-            database_engine(args.path) if args.command == "init-db" else require_database(args.path)
-        )
+        owner = DatabaseOwner.acquire(args.path)
         try:
-            if args.command == "init-db":
-                migrate(engine)
-            else:
-                # Offline only: activation fences previous epochs.
-                print(AdmissionStore.activate(engine).provision(args.gateway_id))
+            engine = (
+                database_engine(args.path)
+                if args.command == "init-db"
+                else require_database(args.path)
+            )
+            try:
+                if args.command == "init-db":
+                    migrate(engine)
+                else:
+                    print(AdmissionStore.activate(engine).provision(args.gateway_id))
+            finally:
+                engine.dispose()
         finally:
-            engine.dispose()
+            owner.close()
+        return 0
+    if args.command == "check-config":
+        configured_providers(settings)
         return 0
     app = create_app(settings)
     if args.command == "serve":

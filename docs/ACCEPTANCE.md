@@ -43,3 +43,7 @@ Unit count and TestClient integration do not establish end-to-end readiness. New
 | E2E-07 | actual server process kill and restart | old session rejected, same episode, two fresh beats recover, integrity checks |
 
 This is server system E2E through durable outbox, not full physical E2E: gateway source is synthetic, HTTP is loopback, real provider workers not wired, no Telegram/SMTP external receipt. All initial statuses NOT_TESTED until exact-SHA run finishes. Next boundaries: real supervised workers against local network test services; native CUDY agent against server over TLS; isolated physical router with real WAN/MAIN/Torrent failure; external provider receipt with mobile VPN disabled; VPS/site isolation and rollback. Do not equate any previous unit or smoke PASS with these gates. No production fault injection.
+
+
+## INT-001 checkpoint — 04.12.2026
+Candidate SIGNUM `dbc83aeaecf1529d7b4f864c0bd5cddfaa2d1d98`, CI #51 4/4 SUCCESS, E2E-01..07 PASS, measured LOST 101991 ms, merged PR #21 at `4fd3022417006fbbaad9cbaa644b53710b220ffd`. CUDY offline projection PR #57 CI #459 18/18 SUCCESS, merged at `7574ffc18e7bce13c2b7d3350572b4bf13853ce4`. Main CI verification separate. No hardware or actual provider delivery claim. See [runtime](RUNTIME.md) for INT-002.
