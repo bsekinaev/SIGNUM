@@ -1,5 +1,5 @@
-# SIGNUM — архитектура v0.1 (PROPOSED)
-Дата: 30.11.2026. Статус design, не реализовано. [HG-105](https://github.com/bsekinaev/cudy-home-gateway/issues/52) — исходное ТЗ. [ADR](adr/0001-repo-boundary.md), [интеграция](INTEGRATION.md), [модель угроз](THREAT_MODEL.md), [приёмка](ACCEPTANCE.md).
+# SIGNUM — архитектура v0.1
+Исходный дизайн: 30.11.2026. Актуализация: 04.12.2026. Серверное ядро реализовано; production, native transport и LIVE не приняты. [HG-105](https://github.com/bsekinaev/cudy-home-gateway/issues/52) — исходное ТЗ. [ADR](adr/0001-repo-boundary.md), [интеграция](INTEGRATION.md), [модель угроз](THREAT_MODEL.md), [приёмка](ACCEPTANCE.md).
 
 ## Цель и границы
 Независимая детекция потери связи с домашним шлюзом и доставка аварий даже при отказе VPN/WAN. CUDY владеет локальными наблюдениями, маршрутизацией, recovery и agent; SIGNUM владеет внешней доступностью, серверным состоянием и доставкой. Никаких remote commands, входящих портов на CUDY, runtime-зависимости от VPS/GitHub. При отказе SIGNUM домашняя сеть не должна деградировать.
@@ -18,8 +18,8 @@ flowchart LR
 ```
 
 ## Компоненты и процессы
-Модульный монолит Python 3.13, FastAPI/Pydantic, SQLAlchemy/Alembic, SQLite WAL на локальном durable volume. API и watchdog/delivery — отдельные bounded процессы; delivery не блокирует ingest/watchdog. Один writer transaction за раз; короткие транзакции, busy timeout, тесты конкуренции. Начальные зависимости фиксируются lock-файлом. Не вводим Redis/Celery/PostgreSQL до измеренной необходимости.
-Сущности: gateway registry, sessions, heartbeat receipts, component samples, gateway_state, incidents, outbox, delivery attempts, maintenance, monitoring gaps, audit log. Unique(gateway,session,seq), unique(incident,event,channel). Atomic state+incident+outbox commit; HTTP ACK только после durable commit. Backup через SQLite backup API, проверка restore, не копирование активного DB/WAL вручную.
+Модульный монолит Python 3.13, FastAPI/Pydantic, SQLAlchemy/Alembic, SQLite WAL на локальном durable volume. Один runtime владеет epoch, API и Watchdog; отдельные потоки доставки вызывают изолированные дочерние процессы провайдеров. Delivery не должна блокировать ingest/watchdog. Один writer transaction за раз; короткие транзакции, busy timeout, тесты конкуренции. Начальные зависимости фиксируются lock-файлом. Не вводим Redis/Celery/PostgreSQL до измеренной необходимости.
+Сущности: gateway registry, sessions, heartbeat receipts, component samples, gateway_state, incidents, outbox, delivery attempts, maintenance, monitoring gaps, audit log. Дедупликация последнего принятого sequence/digest на сессию; unique(event,channel). Atomic state+incident+outbox commit; HTTP ACK только после durable commit. Backup через SQLite backup API, проверка restore, не копирование активного DB/WAL вручную.
 
 ## Семантика состояний
 Reachability INIT/ONLINE/SUSPECT/LOST/RECOVERING; компоненты OK/DOWN/DEGRADED/UNKNOWN/STALE/DISABLED; delivery QUEUED/INFLIGHT/ACCEPTED/RETRY/PERM_FAILED/COALESCED/UNKNOWN. Оси независимы. Lost heartbeat не доказывает WAN/power/crash. Recovery связи не означает OK всех компонентов. Один cached sample не считается новым наблюдением. При отсутствии свежего evidence UNKNOWN/STALE, LAN UNKNOWN без клиентского доказательства.
