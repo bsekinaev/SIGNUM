@@ -70,6 +70,11 @@ class TelegramProvider:
     def __init__(self, config: TelegramConfig) -> None:
         self._config = config
 
+    def _connection(self) -> http.client.HTTPSConnection:
+        return http.client.HTTPSConnection(
+            HOST, timeout=TIMEOUT_SECONDS, context=ssl.create_default_context()
+        )
+
     def deliver(self, lease: Lease) -> Result:
         if lease.channel != "telegram":
             return Result("PERM_FAILED")
@@ -78,9 +83,7 @@ class TelegramProvider:
             {"chat_id": self._config.chat_id, "text": message.body},
             ensure_ascii=False,
         ).encode("utf-8")
-        conn = http.client.HTTPSConnection(
-            HOST, timeout=TIMEOUT_SECONDS, context=ssl.create_default_context()
-        )
+        conn = self._connection()
         try:
             try:
                 conn.connect()

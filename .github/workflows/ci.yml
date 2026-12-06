@@ -112,3 +112,6 @@ jobs:
 
       - name: Execute SMTP TLS delivery qualification
         run: uv run --locked python scripts/e2e/smtp_delivery.py
+
+      - name: Execute mixed HTTPS and SMTP delivery qualification
+        run: uv run --locked python scripts/e2e/network_delivery.py

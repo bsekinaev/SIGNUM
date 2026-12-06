@@ -32,6 +32,7 @@ class Lab:
         self.token = ""
         self.start_time = time.monotonic()
         self.ready_reason = "local_ingestion_only"
+        self.server_args = ["-m", "signum", "serve"]
 
     def cli(self, *args: str) -> str:
         result = subprocess.run(
@@ -81,7 +82,7 @@ class Lab:
         finally:
             probe.close()
         self.proc = subprocess.Popen(
-            [sys.executable, "-m", "signum", "serve"],
+            [sys.executable, *self.server_args],
             cwd=ROOT,
             env=self.env | {"SIGNUM_ENABLE_LOCAL_INGEST": "true"},
             stdin=subprocess.DEVNULL,
