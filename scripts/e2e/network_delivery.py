@@ -13,14 +13,13 @@ from queue import Queue
 from threading import Thread
 
 import uvicorn
+from smtp_delivery import Sink, wait_sql
+from system import Lab, report
 
 from signum.api import create_app
 from signum.providers.smtp import EmailConfig, EmailProvider
 from signum.providers.telegram import TelegramConfig, TelegramProvider
 from signum.settings import Settings
-
-from smtp_delivery import Sink, wait_sql
-from system import Lab, report
 
 TOKEN = "123:" + "a" * 32
 
@@ -112,9 +111,7 @@ def launch_server() -> None:
         ),
     }
     app = create_app(settings, test_providers=providers)
-    uvicorn.run(
-        app, host="127.0.0.1", port=8000, access_log=False, workers=1, proxy_headers=False
-    )
+    uvicorn.run(app, host="127.0.0.1", port=8000, access_log=False, workers=1, proxy_headers=False)
 
 
 def start_lab(path: Path, telegram: TelegramSink, smtp: Sink, cert: Path, mismatch: bool) -> Lab:
@@ -278,9 +275,7 @@ def main() -> None:
         context.load_cert_chain(cert, key)
         with TelegramSink(context) as telegram, Sink(context) as smtp:
             smtp.first = False
-            threads = [
-                Thread(target=server.serve_forever, daemon=True) for server in (telegram, smtp)
-            ]
+            threads = [Thread(target=s.serve_forever, daemon=True) for s in (telegram, smtp)]
             for thread in threads:
                 thread.start()
             try:
