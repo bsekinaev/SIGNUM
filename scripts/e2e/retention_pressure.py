@@ -46,6 +46,10 @@ def seed(lab: Lab) -> None:
             ) SELECT outbox_id,1,'fixture-'||outbox_id,'fixture',1,'fixture',2,'UNKNOWN'
             FROM notification_outbox WHERE outbox_id%2=0 AND state='COALESCED'
         """)
+        conn.execute("""
+            UPDATE notification_outbox SET attempt_count=1
+            WHERE outbox_id IN (SELECT outbox_id FROM delivery_attempts)
+        """)
 
 
 def main() -> None:
@@ -71,6 +75,10 @@ def main() -> None:
             """) == [("QUEUED",)]
             removed = lab.query("SELECT count(*) FROM incidents WHERE incident_id BETWEEN 2 AND 17")
             assert removed == [(0,)]
+            assert lab.query("""
+                SELECT count(*) FROM delivery_attempts
+                WHERE outbox_id NOT IN (SELECT outbox_id FROM notification_outbox)
+            """) == [(0,)]
             assert lab.query("PRAGMA integrity_check") == [("ok",)]
             assert lab.query("PRAGMA foreign_key_check") == []
             report("RET-E2E-01", initial=CAP, pruned=16, preserved_pending=True)

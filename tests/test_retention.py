@@ -46,9 +46,7 @@ def test_prune_preserves_unresolved_and_rolls_back(tmp_path: Path) -> None:
         with _writer(engine) as conn:
             assert conn.execute(text("SELECT count(*) FROM incidents")).scalar_one() == 4
             conn.exec_driver_sql("DROP TRIGGER fail_retention")
-            removed = prune_completed(
-                conn, GATEWAY, "MAIN_VPN_DOWN", store.epoch, store._now(conn)
-            )
+            removed = prune_completed(conn, GATEWAY, "MAIN_VPN_DOWN", store.epoch, store._now(conn))
             assert removed == 1
         with engine.connect() as conn:
             ids = conn.execute(text("SELECT incident_id FROM incidents ORDER BY incident_id")).all()
