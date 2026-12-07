@@ -51,7 +51,9 @@ def _boot(conn: Connection, message: Heartbeat) -> bool:
         ):
             # A previously retired boot cannot be reactivated by a fresh session.
             return False
-        count = row(conn, "SELECT count(*) AS n FROM ordered_boots WHERE gateway_id=:id", id=gateway)
+        count = row(
+            conn, "SELECT count(*) AS n FROM ordered_boots WHERE gateway_id=:id", id=gateway
+        )
         if count is None:
             raise ProtocolError("UNAVAILABLE")
         if int(count["n"]) >= MAX_BOOTS:
