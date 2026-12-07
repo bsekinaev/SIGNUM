@@ -161,7 +161,7 @@ def observe(
         is_new = component in newly_recorded
         fresh = _ordered(conn, message, component, is_new)
         # Only the last ordered sample may contribute known evidence to correlation.
-        if status in ("OK", "DOWN"):
+        if status in ("OK", "DOWN", "DEGRADED", "DISABLED"):
             observation = getattr(message.observations, component)
             watermark = row(
                 conn,
@@ -179,6 +179,15 @@ def observe(
                 or watermark["sample_id"] != observation.sample.sample_id
             ):
                 status = "UNKNOWN"
+                execute(
+                    conn,
+                    """
+                    UPDATE component_evidence SET status='UNKNOWN',sample_id=NULL,expires_ms=NULL
+                    WHERE gateway_id=:id AND component=:component
+                    """,
+                    id=gateway,
+                    component=component,
+                )
         states[component] = status
         expiries[component] = expiry
         ordered[component] = fresh

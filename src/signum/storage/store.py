@@ -183,7 +183,7 @@ class AdmissionStore:
         )
         return authenticate(credential, gateway_id, token)
 
-    def provision(self, gateway_id: str) -> str:
+    def provision(self, gateway_id: str, *, ordered_samples: bool = False) -> str:
         """Trusted local provisioning only; return random token once after commit."""
         if re.fullmatch(r"gw_[0-9a-f]{32}", gateway_id) is None:
             raise ValueError("invalid gateway identifier")
@@ -205,6 +205,10 @@ class AdmissionStore:
                 digest=token_digest(token),
             )
             monitoring.initialize_gateway(conn, gateway_id, self.epoch, now)
+            if ordered_samples:
+                _execute(
+                    conn, "INSERT INTO ordered_gateways(gateway_id) VALUES (:id)", id=gateway_id
+                )
             self._advance(conn, now)
         return token
 
