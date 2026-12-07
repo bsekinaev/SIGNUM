@@ -118,3 +118,6 @@ jobs:
 
       - name: Execute network delivery process fault qualification
         run: uv run --locked python scripts/e2e/delivery_faults.py
+
+      - name: Execute incident retention pressure qualification
+        run: uv run --locked python scripts/e2e/retention_pressure.py

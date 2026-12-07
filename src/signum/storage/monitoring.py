@@ -9,7 +9,8 @@ from sqlalchemy import Connection
 from signum.protocol.admission import Receipt
 from signum.protocol.models import Heartbeat, KnownObservation, Observations, ProtocolError
 from signum.storage.components import observe, reset_streaks
-from signum.storage.incidents import record_reachability
+from signum.storage.incidents import CATEGORY, record_reachability
+from signum.storage.retention import prune_completed
 from signum.storage.sql import execute, row
 
 SUSPECT_AFTER_MS = 60_000
@@ -73,9 +74,18 @@ def _event(
         "SELECT count(*) AS n FROM reachability_events WHERE gateway_id=:id",
         id=gateway_id,
     )
-    if count is None or int(count["n"]) >= MAX_REACHABILITY_EVENTS:
-        # Never silently discard an unconsumed reachability transition.
+    if count is None:
         raise ProtocolError("UNAVAILABLE")
+    if int(count["n"]) >= MAX_REACHABILITY_EVENTS:
+        prune_completed(conn, gateway_id, CATEGORY, epoch, now)
+        remaining = row(
+            conn,
+            "SELECT count(*) AS n FROM reachability_events WHERE gateway_id=:id",
+            id=gateway_id,
+        )
+        if remaining is None or int(remaining["n"]) >= MAX_REACHABILITY_EVENTS:
+            # Never silently discard an unconsumed reachability transition.
+            raise ProtocolError("UNAVAILABLE")
     execute(
         conn,
         """
