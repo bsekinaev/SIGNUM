@@ -68,18 +68,14 @@ def run(path: Path, telegram: TelegramSink, smtp: Sink, cert: Path) -> None:
             time.sleep(1.2)
         _, message = telegram.received.get(timeout=15)
         assert "Авария" in message and "Отказ MAIN VPN" in message
-        wait_sql(
-            lab, "SELECT count(*) FROM notification_outbox WHERE state='ACCEPTED'", [(7,)]
-        )
+        wait_sql(lab, "SELECT count(*) FROM notification_outbox WHERE state='ACCEPTED'", [(7,)])
         for seq in (11, 12, 13):
             lab.beat(sid, seq, seq)
             time.sleep(1.2)
         _, message = telegram.received.get(timeout=15)
         assert "Оба VPN" in message
         assert smtp.received.get(timeout=15)
-        wait_sql(
-            lab, "SELECT count(*) FROM notification_outbox WHERE state='ACCEPTED'", [(9,)]
-        )
+        wait_sql(lab, "SELECT count(*) FROM notification_outbox WHERE state='ACCEPTED'", [(9,)])
         assert lab.query(
             "SELECT count(*) FROM notification_outbox WHERE reason='CORRELATED_VPN'"
         ) == [(3,)]
@@ -90,9 +86,7 @@ def run(path: Path, telegram: TelegramSink, smtp: Sink, cert: Path) -> None:
         assert any("Эпизод завершён" in m and "Отказ MAIN VPN" in m for m in messages)
         assert any("Эпизод завершён" in m and "Оба VPN" in m for m in messages)
         assert smtp.received.get(timeout=15)
-        wait_sql(
-            lab, "SELECT count(*) FROM notification_outbox WHERE state='ACCEPTED'", [(12,)]
-        )
+        wait_sql(lab, "SELECT count(*) FROM notification_outbox WHERE state='ACCEPTED'", [(12,)])
         assert not lab.active() and telegram.received.empty()
         assert lab.query("PRAGMA integrity_check") == [("ok",)]
         assert lab.query("PRAGMA foreign_key_check") == []

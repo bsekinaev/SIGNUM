@@ -194,7 +194,8 @@ def mixed(path: Path, telegram: TelegramSink, smtp: Sink, cert: Path) -> None:
             """
             SELECT a.outcome FROM delivery_attempts a JOIN notification_outbox o USING(outbox_id)
             WHERE o.channel='telegram' AND o.outbox_id=(
-                SELECT min(outbox_id) FROM notification_outbox WHERE channel='telegram' AND attempt_count>0
+                SELECT min(outbox_id) FROM notification_outbox
+                WHERE channel='telegram' AND attempt_count>0
             ) ORDER BY a.attempt_no
             """,
             [("RETRY",), ("UNKNOWN",), ("ACCEPTED",)],

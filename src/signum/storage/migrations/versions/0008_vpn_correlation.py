@@ -21,7 +21,9 @@ def upgrade() -> None:
             state TEXT NOT NULL CHECK (state IN (
                 'QUEUED','INFLIGHT','ACCEPTED','RETRY','PERM_FAILED','COALESCED','UNKNOWN'
             )),
-            reason TEXT CHECK (reason IN ('OBSOLETE_OPEN','HISTORICAL','DISABLED_GATEWAY','CORRELATED_VPN')),
+            reason TEXT CHECK (reason IN (
+                'OBSOLETE_OPEN','HISTORICAL','DISABLED_GATEWAY','CORRELATED_VPN'
+            )),
             attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count BETWEEN 0 AND 6),
             schedule_epoch TEXT,
             due_ms INTEGER,
