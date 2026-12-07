@@ -308,11 +308,15 @@ def test_superseded_sample_and_boot_change(db: tuple[Engine, AdmissionStore, Clo
     store.ingest(token, beat(store, token, sid))
     clock.now += 30_000
     body = json.loads(beat(store, token, sid, 2))
+    body["uptime_seconds"] += 30
     body["observations"]["wan"]["sample"]["sample_id"] = "9" * 32
     store.ingest(token, json.dumps(body).encode())
     assert view(store).components["wan"] == "OK"
     clock.now += 30_000
-    store.ingest(token, beat(store, token, sid, 3))
+    body = json.loads(beat(store, token, sid, 3))
+    body["uptime_seconds"] += 60
+    body["observations"]["wan"]["sample"]["age_seconds"] += 60
+    store.ingest(token, json.dumps(body).encode())
     assert view(store).components["wan"] == "STALE"
     new_boot = "c" * 32
     sid = store.open(token, wire(boot_id=new_boot)).session_id
