@@ -5,6 +5,7 @@ import secrets
 from sqlalchemy import Connection
 
 from signum.protocol.models import ProtocolError
+from signum.storage.retention import prune_completed
 from signum.storage.sql import execute, row
 
 CATEGORY = "REACHABILITY_LOST"
@@ -53,8 +54,12 @@ def record_component(
             gateway=gateway_id,
             category=category,
         )
-        if count is None or int(count["n"]) >= MAX_COMPONENT_EPISODES:
+        if count is None:
             raise ProtocolError("UNAVAILABLE")
+        if int(count["n"]) >= MAX_COMPONENT_EPISODES:
+            removed = prune_completed(conn, gateway_id, category, epoch, now)
+            if int(count["n"]) - removed >= MAX_COMPONENT_EPISODES:
+                raise ProtocolError("UNAVAILABLE")
         episode = secrets.token_hex(16)
     else:
         active = row(
