@@ -47,3 +47,7 @@ This is server system E2E through durable outbox, not full physical E2E: gateway
 
 ## INT-001 checkpoint — 04.12.2026
 Candidate SIGNUM `dbc83aeaecf1529d7b4f864c0bd5cddfaa2d1d98`, CI #51 4/4 SUCCESS, E2E-01..07 PASS, measured LOST 101991 ms, merged PR #21 at `4fd3022417006fbbaad9cbaa644b53710b220ffd`. CUDY offline projection PR #57 CI #459 18/18 SUCCESS, merged at `7574ffc18e7bce13c2b7d3350572b4bf13853ce4`. Main CI verification separate. No hardware or actual provider delivery claim. See [runtime](RUNTIME.md) for INT-002.
+
+
+## INT-002 / INT-003 checkpoint — 07.12.2026
+SIGNUM PR #22 merged at `3a69ed124bee702aa56c64dbcd3f2cca011385bd` after exact CI #56 4/4 SUCCESS. System E2E 7/7, LOST 100057 ms; local SMTP/TLS delivery E2E 6/6 PASS, real 451/backoff/receipt/recovery and process owner exclusion. CUDY main CI #460 SUCCESS. New mixed-channel network qualification uses the real Telegram adapter through a test-only loopback HTTPS connection subclass, a separate local SMTP/TLS sink, real 429 wait, dropped HTTP ACK, actual duplicate receipt, recovery, TLS hostname rejection and independent Email. No runtime host override, no real provider account, no external traffic. Candidate results pending. Actual recipient receipt remains LIVE; whole-process/descendant fault and network hang scenarios remain open.
