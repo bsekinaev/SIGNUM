@@ -3,6 +3,7 @@
 import http.client
 import json
 import os
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -33,6 +34,7 @@ class Lab:
         self.start_time = time.monotonic()
         self.ready_reason = "local_ingestion_only"
         self.server_args = ["-m", "signum", "serve"]
+        self.isolate_process_group = False
 
     def cli(self, *args: str) -> str:
         result = subprocess.run(
@@ -85,6 +87,7 @@ class Lab:
             [sys.executable, *self.server_args],
             cwd=ROOT,
             env=self.env | {"SIGNUM_ENABLE_LOCAL_INGEST": "true"},
+            start_new_session=self.isolate_process_group,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -104,7 +107,12 @@ class Lab:
     def kill(self) -> None:
         if self.proc is not None:
             if self.proc.poll() is None:
-                self.proc.kill()
+                if self.isolate_process_group:
+                    assert sys.platform == "linux"
+                    assert os.getpgid(self.proc.pid) == self.proc.pid
+                    os.killpg(self.proc.pid, signal.SIGKILL)
+                else:
+                    self.proc.kill()
             self.proc.wait(timeout=10)
             self.proc = None
 

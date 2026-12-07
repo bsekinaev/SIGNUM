@@ -132,7 +132,7 @@ def child_pid(lab: Lab, marker: Path) -> int:
     return pid
 
 
-def fault(path: Path, cert: Path, context: ssl.SSLContext, *, kill: bool) -> None:
+def fault(path: Path, cert: Path, context: ssl.SSLContext, *, mode: str) -> None:
     path.mkdir()
     marker = path / "worker.pid"
     with SlowSink(context) as telegram, Sink(context) as smtp:
@@ -141,6 +141,7 @@ def fault(path: Path, cert: Path, context: ssl.SSLContext, *, kill: bool) -> Non
         for thread in threads:
             thread.start()
         lab = Lab(path)
+        lab.isolate_process_group = True
         try:
             lab.setup()
             lab.env["SSL_CERT_FILE"] = str(cert)
@@ -157,7 +158,7 @@ def fault(path: Path, cert: Path, context: ssl.SSLContext, *, kill: bool) -> Non
             sid = incident(lab)
             started, message = telegram.requests.get(timeout=15)
             pid = child_pid(lab, marker)
-            if kill:
+            if mode == "kill":
                 os.kill(pid, signal.SIGKILL)
             assert smtp.received.get(timeout=15)
             wait_sql(
@@ -166,19 +167,56 @@ def fault(path: Path, cert: Path, context: ssl.SSLContext, *, kill: bool) -> Non
                 [("ACCEPTED",)],
             )
             # Actual ingest remains available while the provider is stuck or dies.
+            if mode != "kill":
+                first_attempt(lab, "INFLIGHT", 2)
             lab.beat(sid, 4, 4)
             assert lab.request("/health/live")[0] == 200
-            first_attempt(lab, "UNKNOWN", 26)
-            elapsed = time.monotonic() - started
-            assert not Path(f"/proc/{pid}").exists(), "old child was not reaped"
-            if kill:
-                assert elapsed < 15, elapsed
-                case = "FAULT-E2E-02"
+            if mode == "crash":
+                first_attempt(lab, "INFLIGHT", 2)
+                assert lab.proc is not None
+                assert os.getpgid(pid) == lab.proc.pid
+                # Kill only the new, isolated test service process group.
+                lab.kill()
+                status = Path(f"/proc/{pid}/status")
+                deadline = time.monotonic() + 5
+                while status.exists() and time.monotonic() < deadline:
+                    try:
+                        if "\nState:\tZ" in status.read_text():
+                            break
+                    except FileNotFoundError:
+                        break
+                    time.sleep(0.1)
+                try:
+                    assert "\nState:\tZ" in status.read_text(), "old provider still running"
+                except FileNotFoundError:
+                    pass
+                lab.launch()
+                first_attempt(lab, "UNKNOWN", 10)
+                assert lab.active() == {"MAIN_VPN_DOWN", "TORRENT_VPN_DOWN", "BOTH_VPN_DOWN"}
+                assert lab.post(
+                    "challenge",
+                    {
+                        "schema_version": 1,
+                        "gateway_id": "gw_" + "a" * 32,
+                        "session_id": sid,
+                        "sequence": 5,
+                    },
+                    status=409,
+                )["code"] in ("SESSION_FENCED", "SESSION_EXPIRED")
+                sid = lab.session()
+                lab.beat(sid, 1, None)
+                report("FAULT-E2E-05", boundary="real process group kill and epoch-fenced restart")
             else:
-                assert 15 <= elapsed <= 27, elapsed
-                case = "FAULT-E2E-01"
-            assert telegram.received.empty() or telegram.count > 1
-            report(case, unknown_ms=round(elapsed * 1000), child_reaped=True)
+                first_attempt(lab, "UNKNOWN", 26)
+                elapsed = time.monotonic() - started
+                assert not Path(f"/proc/{pid}").exists(), "old child was not reaped"
+                if mode == "kill":
+                    assert elapsed < 15, elapsed
+                    case = "FAULT-E2E-02"
+                else:
+                    assert 15 <= elapsed <= 27, elapsed
+                    case = "FAULT-E2E-01"
+                report(case, unknown_ms=round(elapsed * 1000), child_reaped=True)
 
             # The original incomplete attempt must be retried, not marked ACCEPTED.
             messages = [telegram.received.get(timeout=35) for _ in range(3)]
@@ -202,7 +240,7 @@ def fault(path: Path, cert: Path, context: ssl.SSLContext, *, kill: bool) -> Non
             assert lab.query("PRAGMA integrity_check") == [("ok",)]
             graceful(lab)
             report(
-                "FAULT-E2E-04" if kill else "FAULT-E2E-03",
+                {"kill": "FAULT-E2E-04", "deadline": "FAULT-E2E-03", "crash": "FAULT-E2E-06"}[mode],
                 boundary="durable retry, independent receiver, clean shutdown",
             )
         finally:
@@ -244,8 +282,9 @@ def main() -> None:
         )
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(cert, key)
-        fault(path / "deadline", cert, context, kill=False)
-        fault(path / "kill", cert, context, kill=True)
+        fault(path / "deadline", cert, context, mode="deadline")
+        fault(path / "kill", cert, context, mode="kill")
+        fault(path / "crash", cert, context, mode="crash")
     print("DELIVERY_FAULT_E2E_RESULT=PASS", flush=True)
 
 
