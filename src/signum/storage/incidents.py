@@ -5,6 +5,7 @@ import secrets
 from sqlalchemy import Connection
 
 from signum.protocol.models import ProtocolError
+from signum.storage.correlation import correlate, release_remaining, suppress_child_recovery
 from signum.storage.retention import prune_completed
 from signum.storage.sql import execute, row
 
@@ -168,6 +169,13 @@ def _transition(
             event=int(event["event_id"]),
             channel=channel,
         )
+    if category == "BOTH_VPN_DOWN":
+        if event_kind == "OPEN":
+            correlate(conn, gateway_id, epoch, now)
+        else:
+            release_remaining(conn, gateway_id)
+    elif category in ("MAIN_VPN_DOWN", "TORRENT_VPN_DOWN") and event_kind == "RECOVERED":
+        suppress_child_recovery(conn, incident_id)
 
 
 def revoke_gateway(conn: Connection, gateway_id: str) -> None:

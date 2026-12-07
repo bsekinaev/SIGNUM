@@ -137,11 +137,20 @@ def start_lab(path: Path, telegram: TelegramSink, smtp: Sink, cert: Path, mismat
 
 
 def incident(lab: Lab) -> str:
+    # Preserve the multi-job rate-limit/fault coverage with independent incidents,
+    # rather than relying on duplicate notifications from the two VPNs.
+    lab.extra_failures = True
     sid = lab.session()
     for seq in (1, 2, 3):
         lab.beat(sid, seq, seq)
         time.sleep(1.2)
-    assert lab.active() == {"MAIN_VPN_DOWN", "TORRENT_VPN_DOWN", "BOTH_VPN_DOWN"}
+    assert lab.active() == {
+        "MAIN_VPN_DOWN",
+        "TORRENT_VPN_DOWN",
+        "BOTH_VPN_DOWN",
+        "DNS_DOWN",
+        "HEALTH_CORE_DOWN",
+    }
     return sid
 
 
@@ -185,7 +194,7 @@ def mixed(path: Path, telegram: TelegramSink, smtp: Sink, cert: Path) -> None:
             """
             SELECT a.outcome FROM delivery_attempts a JOIN notification_outbox o USING(outbox_id)
             WHERE o.channel='telegram' AND o.outbox_id=(
-                SELECT min(outbox_id) FROM notification_outbox WHERE channel='telegram'
+                SELECT min(outbox_id) FROM notification_outbox WHERE channel='telegram' AND attempt_count>0
             ) ORDER BY a.attempt_no
             """,
             [("RETRY",), ("UNKNOWN",), ("ACCEPTED",)],
@@ -226,9 +235,9 @@ def reject_tls(path: Path, telegram: TelegramSink, smtp: Sink, cert: Path) -> No
             lab,
             """
             SELECT state,count(*) FROM notification_outbox WHERE channel='telegram'
-            GROUP BY state
+            GROUP BY state ORDER BY state
             """,
-            [("PERM_FAILED", 3)],
+            [("COALESCED", 2), ("PERM_FAILED", 3)],
         )
         assert telegram.count == count
         assert telegram.received.empty()
