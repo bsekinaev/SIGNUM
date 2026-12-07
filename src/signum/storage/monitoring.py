@@ -10,6 +10,7 @@ from signum.protocol.admission import Receipt
 from signum.protocol.models import Heartbeat, KnownObservation, Observations, ProtocolError
 from signum.storage.components import observe, reset_streaks
 from signum.storage.incidents import CATEGORY, record_reachability
+from signum.storage.ordered_samples import record_ordered
 from signum.storage.retention import prune_completed
 from signum.storage.sql import execute, row
 
@@ -321,7 +322,10 @@ def on_heartbeat(
         count=count,
         id=gateway,
     )
-    newly_recorded = _record_samples(conn, message, receipt, epoch, now)
+    if row(conn, "SELECT gateway_id FROM ordered_gateways WHERE gateway_id=:id", id=gateway):
+        newly_recorded = record_ordered(conn, message, receipt, epoch, now)
+    else:
+        newly_recorded = _record_samples(conn, message, receipt, epoch, now)
     observe(conn, message, newly_recorded, epoch, now)
 
 

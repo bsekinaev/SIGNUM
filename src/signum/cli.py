@@ -24,6 +24,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     provision = subcommands.add_parser("provision", help="Offline local gateway provisioning")
     provision.add_argument("path", type=Path)
     provision.add_argument("gateway_id")
+    provision.add_argument("--ordered-samples", action="store_true")
     args = parser.parse_args(argv)
     settings = Settings()
     if args.command in ("init-db", "provision"):
@@ -40,7 +41,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if args.command == "init-db":
                     migrate(engine)
                 else:
-                    print(AdmissionStore.activate(engine).provision(args.gateway_id))
+                    print(
+                        AdmissionStore.activate(engine).provision(
+                            args.gateway_id, ordered_samples=args.ordered_samples
+                        )
+                    )
             finally:
                 engine.dispose()
         finally:

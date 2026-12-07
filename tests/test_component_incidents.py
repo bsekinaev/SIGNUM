@@ -143,6 +143,10 @@ def test_out_of_order_sample_breaks_streak(
     sid = store.open(token, wire(boot_id=BOOT)).session_id
     for seq, age in enumerate((0, 40, 0), 1):
         store.ingest(token, beat(store, token, sid, seq, seq, age=age))
+        if seq == 2:
+            snapshot = store.snapshot(GATEWAY)
+            assert snapshot is not None
+            assert snapshot.components["main"] == "UNKNOWN"
         clock.now += 20_000
     assert not active(engine)
 

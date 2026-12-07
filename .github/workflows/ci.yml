@@ -121,3 +121,6 @@ jobs:
 
       - name: Execute incident retention pressure qualification
         run: uv run --locked python scripts/e2e/retention_pressure.py
+
+      - name: Execute bounded ordered sample qualification
+        run: uv run --locked python scripts/e2e/ordered_samples.py
