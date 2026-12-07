@@ -183,12 +183,12 @@ def fault(path: Path, cert: Path, context: ssl.SSLContext, *, mode: str) -> None
                     try:
                         if "\nState:\tZ" in status.read_text():
                             break
-                    except FileNotFoundError:
+                    except (FileNotFoundError, ProcessLookupError):
                         break
                     time.sleep(0.1)
                 try:
                     assert "\nState:\tZ" in status.read_text(), "old provider still running"
-                except FileNotFoundError:
+                except (FileNotFoundError, ProcessLookupError):
                     pass
                 lab.launch()
                 first_attempt(lab, "UNKNOWN", 10)
