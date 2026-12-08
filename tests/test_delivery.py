@@ -9,6 +9,7 @@ from sqlalchemy import Engine, text
 from signum.protocol.admission import token_digest
 from signum.protocol.models import ProtocolError
 from signum.storage.delivery import LEASE_MS, DeliveryQueue, Lease, Result
+from signum.storage.delivery_diagnostics import DeliveryDiagnosticsError, delivery_snapshot
 from signum.storage.engine import database_engine, migrate
 from signum.storage.store import AdmissionStore
 from signum.storage.worker import run_once
@@ -294,3 +295,52 @@ def test_correlation_migration_preserves_existing_leases(tmp_path: Path) -> None
         assert queue.finish(email, Result("ACCEPTED"))
     finally:
         engine.dispose()
+
+
+def test_persisted_delivery_diagnostics(
+    lab: tuple[Engine, AdmissionStore, Clock, str],
+) -> None:
+    engine, store, clock, token = lab
+    database = engine.url.database
+    assert database is not None
+    path = Path(database)
+    queue = DeliveryQueue(store)
+    initial = delivery_snapshot(path)
+    assert initial["telegram"]["pending"] == 1
+    assert initial["email"]["pending"] == 1
+
+    email = queue.claim("email")
+    assert email is not None
+    assert queue.finish(email, Result("PERM_FAILED"))
+    for _ in range(6):
+        telegram = queue.claim("telegram")
+        assert telegram is not None
+        assert queue.finish(telegram, Result("UNKNOWN"))
+        clock.now += 3_600_000
+
+    snapshot = delivery_snapshot(path)
+    assert snapshot["email"]["permanent_failures"] == 1
+    assert snapshot["telegram"]["terminal_unknown"] == 1
+    assert snapshot["email"]["open_incident_terminal_failures"] == 1
+    assert snapshot["telegram"]["open_incident_terminal_failures"] == 1
+    assert snapshot["telegram"]["pending"] == 0
+    store.check_epoch()
+
+    recover(store, clock, token)
+    recovered = delivery_snapshot(path)
+    assert recovered["email"]["permanent_failures"] == 1
+    assert recovered["telegram"]["terminal_unknown"] == 1
+    assert recovered["email"]["open_incident_terminal_failures"] == 0
+    assert recovered["telegram"]["open_incident_terminal_failures"] == 0
+
+
+def test_persisted_delivery_diagnostics_missing_and_invalid(tmp_path: Path) -> None:
+    missing = tmp_path / "missing.sqlite3"
+    with pytest.raises(DeliveryDiagnosticsError):
+        delivery_snapshot(missing)
+    assert not missing.exists()
+    invalid = tmp_path / "invalid.sqlite3"
+    invalid.write_bytes(b"not a database")
+    with pytest.raises(DeliveryDiagnosticsError, match="delivery diagnostics unavailable"):
+        delivery_snapshot(invalid)
+    assert invalid.read_bytes() == b"not a database"
