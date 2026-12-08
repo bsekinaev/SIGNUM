@@ -1,4 +1,5 @@
 import argparse
+import json
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -8,6 +9,7 @@ from signum.api import create_app
 from signum.providers.config import configured_providers
 from signum.runtime import require_database
 from signum.settings import Settings
+from signum.storage.delivery_diagnostics import DeliveryDiagnosticsError, delivery_snapshot
 from signum.storage.engine import database_engine, migrate
 from signum.storage.owner import DatabaseOwner
 from signum.storage.store import AdmissionStore
@@ -25,7 +27,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     provision.add_argument("path", type=Path)
     provision.add_argument("gateway_id")
     provision.add_argument("--ordered-samples", action="store_true")
+    diagnostics = subcommands.add_parser(
+        "delivery-status", help="Read persisted delivery counts without activating the runtime"
+    )
+    diagnostics.add_argument("path", type=Path)
     args = parser.parse_args(argv)
+    if args.command == "delivery-status":
+        try:
+            channels = delivery_snapshot(args.path)
+        except DeliveryDiagnosticsError:
+            parser.exit(1, "delivery diagnostics unavailable\n")
+        print(
+            json.dumps(
+                {"schema_version": 1, "scope": "persisted_outbox", "channels": channels},
+                sort_keys=True,
+            )
+        )
+        return 0
     settings = Settings()
     if args.command in ("init-db", "provision"):
         if settings.environment == "production":
