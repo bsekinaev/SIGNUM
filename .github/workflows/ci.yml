@@ -124,3 +124,6 @@ jobs:
 
       - name: Execute bounded ordered sample qualification
         run: uv run --locked python scripts/e2e/ordered_samples.py
+
+      - name: Execute correlated notification receipt qualification
+        run: uv run --locked python scripts/e2e/correlation.py

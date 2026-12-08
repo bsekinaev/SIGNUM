@@ -31,7 +31,7 @@ def require_database(path: Path) -> Engine:
             revision: object = conn.exec_driver_sql(
                 "SELECT version_num FROM alembic_version"
             ).scalar_one()
-            if revision != "0007_ordered_samples":
+            if revision != "0008_vpn_correlation":
                 raise RuntimeError("database migration required")
             conn.exec_driver_sql("BEGIN IMMEDIATE")
             mode: object = conn.exec_driver_sql("PRAGMA journal_mode").scalar_one()

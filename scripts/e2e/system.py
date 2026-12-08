@@ -35,6 +35,7 @@ class Lab:
         self.ready_reason = "local_ingestion_only"
         self.server_args = ["-m", "signum", "serve"]
         self.isolate_process_group = False
+        self.extra_failures = False
 
     def cli(self, *args: str) -> str:
         result = subprocess.run(
@@ -132,16 +133,32 @@ class Lab:
         )
         return str(response["session_id"])
 
-    def beat(self, sid: str, seq: int, sample: int | None, vpn: str = "DOWN") -> bytes:
+    def beat(
+        self,
+        sid: str,
+        seq: int,
+        sample: int | None,
+        vpn: str = "DOWN",
+        *,
+        main: str | None = None,
+        torrent: str | None = None,
+    ) -> bytes:
         challenge = self.post(
             "challenge",
             {"schema_version": 1, "gateway_id": GATEWAY, "session_id": sid, "sequence": seq},
         )
         observations: dict[str, Any] = {name: {"status": "UNKNOWN"} for name in NAMES}
         if sample is not None:
-            for i, name in enumerate(NAMES[:4]):
+            for i, name in enumerate(NAMES[:5] if self.extra_failures else NAMES[:4]):
+                state = vpn if name in ("main", "torrent") else "OK"
+                if self.extra_failures and name in ("dns", "health_core"):
+                    state = vpn
+                if name == "main" and main is not None:
+                    state = main
+                if name == "torrent" and torrent is not None:
+                    state = torrent
                 observations[name] = {
-                    "status": vpn if name in ("main", "torrent") else "OK",
+                    "status": state,
                     "sample": {"sample_id": f"{sample * 16 + i:032x}", "age_seconds": 0},
                 }
         body = json.dumps(
@@ -210,7 +227,7 @@ def run(lab: Lab) -> None:
     assert not lab.active()
     assert lab.query(
         "SELECT state,count(*) FROM notification_outbox GROUP BY state ORDER BY state"
-    ) == [("COALESCED", 4), ("QUEUED", 4)]
+    ) == [("COALESCED", 6), ("QUEUED", 2)]
     report("E2E-05", boundary="recovery and stale OPEN coalescing")
     last_seen = int(lab.query("SELECT last_seen_ms FROM gateways")[0][0])
     # No HTTP heartbeats or store calls: the real independent watchdog must do all work.

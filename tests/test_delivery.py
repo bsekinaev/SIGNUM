@@ -263,3 +263,34 @@ def test_migrate_existing_outbox(tmp_path: Path) -> None:
             assert conn.exec_driver_sql("PRAGMA foreign_key_check").all() == []
     finally:
         engine.dispose()
+
+
+def test_correlation_migration_preserves_existing_leases(tmp_path: Path) -> None:
+    engine = database_engine(tmp_path / "correlation-upgrade.sqlite3")
+    try:
+        migrate(engine, "0007_ordered_samples")
+        clock = Clock()
+        store = AdmissionStore.activate(engine, clock)
+        store.provision(GATEWAY)
+        clock.now += 100_000
+        store.watchdog_tick()
+        queue = DeliveryQueue(store)
+        telegram = queue.claim("telegram")
+        email = queue.claim("email")
+        assert telegram is not None and email is not None
+        assert queue.finish(telegram, Result("RETRY", 90_000))
+        with engine.connect() as conn:
+            outbox_sql = "SELECT * FROM notification_outbox ORDER BY outbox_id"
+            attempts_sql = "SELECT * FROM delivery_attempts ORDER BY attempt_id"
+            outbox = conn.exec_driver_sql(outbox_sql).all()
+            attempts = conn.exec_driver_sql(attempts_sql).all()
+            pauses = conn.exec_driver_sql("SELECT * FROM delivery_channel_pause").all()
+        migrate(engine)
+        with engine.connect() as conn:
+            assert conn.exec_driver_sql(outbox_sql).all() == outbox
+            assert conn.exec_driver_sql(attempts_sql).all() == attempts
+            assert conn.exec_driver_sql("SELECT * FROM delivery_channel_pause").all() == pauses
+            assert conn.exec_driver_sql("PRAGMA foreign_key_check").all() == []
+        assert queue.finish(email, Result("ACCEPTED"))
+    finally:
+        engine.dispose()

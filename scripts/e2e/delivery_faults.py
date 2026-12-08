@@ -113,7 +113,8 @@ def first_attempt(lab: Lab, outcome: str, timeout: float) -> None:
         """
         SELECT a.outcome FROM delivery_attempts a JOIN notification_outbox o USING(outbox_id)
         WHERE o.channel='telegram' AND o.outbox_id=(
-            SELECT min(outbox_id) FROM notification_outbox WHERE channel='telegram'
+            SELECT min(outbox_id) FROM notification_outbox
+                    WHERE channel='telegram' AND attempt_count>0
         ) AND a.attempt_no=1
         """,
         [(outcome,)],
@@ -192,7 +193,13 @@ def fault(path: Path, cert: Path, context: ssl.SSLContext, *, mode: str) -> None
                     pass
                 lab.launch()
                 first_attempt(lab, "UNKNOWN", 10)
-                assert lab.active() == {"MAIN_VPN_DOWN", "TORRENT_VPN_DOWN", "BOTH_VPN_DOWN"}
+                assert lab.active() == {
+                    "MAIN_VPN_DOWN",
+                    "TORRENT_VPN_DOWN",
+                    "BOTH_VPN_DOWN",
+                    "DNS_DOWN",
+                    "HEALTH_CORE_DOWN",
+                }
                 assert lab.post(
                     "challenge",
                     {
@@ -232,7 +239,8 @@ def fault(path: Path, cert: Path, context: ssl.SSLContext, *, mode: str) -> None
                 SELECT a.outcome FROM delivery_attempts a
                 JOIN notification_outbox o USING(outbox_id)
                 WHERE o.channel='telegram' AND o.outbox_id=(
-                    SELECT min(outbox_id) FROM notification_outbox WHERE channel='telegram'
+                    SELECT min(outbox_id) FROM notification_outbox
+                    WHERE channel='telegram' AND attempt_count>0
                 ) ORDER BY a.attempt_no
                 """,
                 [("UNKNOWN",), ("ACCEPTED",)],
