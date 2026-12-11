@@ -11,6 +11,7 @@ from signum.protocol.models import ProtocolError
 from signum.storage.delivery import LEASE_MS, DeliveryQueue, Lease, Result
 from signum.storage.delivery_diagnostics import DeliveryDiagnosticsError, delivery_snapshot
 from signum.storage.engine import database_engine, migrate
+from signum.storage.hold_release import HoldReleaseError, release_hold
 from signum.storage.store import AdmissionStore
 from signum.storage.worker import run_once
 
@@ -400,3 +401,61 @@ def test_overlong_retry_manual_hold_survives_restart(
     assert snapshot["telegram"]["pending"] == 1
     assert snapshot["email"]["accepted"] == 2
     assert snapshot["email"]["manual_hold"] == 0
+
+
+def test_hold_release_preserves_attempts_and_refuses_finite_pause(
+    lab: tuple[Engine, AdmissionStore, Clock, str],
+) -> None:
+    engine, store, clock, _ = lab
+    queue = DeliveryQueue(store)
+    telegram = queue.claim("telegram")
+    email = queue.claim("email")
+    assert telegram is not None and email is not None
+    assert queue.finish(telegram, Result("RETRY", hold=True))
+    assert queue.finish(email, Result("RETRY", 90_000))
+    with pytest.raises(HoldReleaseError):
+        release_hold(engine, "email")
+    with engine.connect() as conn:
+        original = conn.exec_driver_sql("SELECT * FROM notification_outbox").all()
+        attempts = conn.exec_driver_sql("SELECT * FROM delivery_attempts").all()
+        epoch = conn.exec_driver_sql("SELECT * FROM admission_epoch").all()
+    release_hold(engine, "telegram")
+    with pytest.raises(HoldReleaseError):
+        release_hold(engine, "telegram")
+    with engine.connect() as conn:
+        assert conn.exec_driver_sql("SELECT * FROM notification_outbox").all() == original
+        assert conn.exec_driver_sql("SELECT * FROM delivery_attempts").all() == attempts
+        assert conn.exec_driver_sql("SELECT * FROM admission_epoch").all() == epoch
+        assert conn.exec_driver_sql(
+            "SELECT channel,release_count FROM delivery_hold_release"
+        ).all() == [("telegram", 1)]
+        assert conn.exec_driver_sql(
+            "SELECT channel,delay_ms FROM delivery_channel_pause"
+        ).all() == [("email", 90_000)]
+    assert queue.claim("telegram") is None
+    clock.now += 15_000
+    retry = queue.claim("telegram")
+    assert retry is not None and retry.attempt_no == 2
+    assert queue.claim("email") is None
+
+
+def test_hold_release_rolls_back_audit_and_hold(
+    lab: tuple[Engine, AdmissionStore, Clock, str],
+) -> None:
+    engine, store, _, _ = lab
+    queue = DeliveryQueue(store)
+    lease = queue.claim("telegram")
+    assert lease is not None and queue.finish(lease, Result("RETRY", hold=True))
+    with engine.begin() as conn:
+        conn.exec_driver_sql("""
+            CREATE TRIGGER fail_release BEFORE DELETE ON delivery_channel_pause
+            BEGIN SELECT RAISE(ABORT,'synthetic release failure'); END
+        """)
+    with pytest.raises(ProtocolError, match="^UNAVAILABLE$"):
+        release_hold(engine, "telegram")
+    with engine.connect() as conn:
+        assert conn.exec_driver_sql(
+            "SELECT channel,until_ms FROM delivery_channel_pause"
+        ).all() == [("telegram", None)]
+        assert conn.exec_driver_sql("SELECT * FROM delivery_hold_release").all() == []
+    assert queue.claim("telegram") is None
