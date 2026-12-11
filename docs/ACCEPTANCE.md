@@ -252,4 +252,53 @@ history can still fail closed and affect watchdog readiness. Production
 requires a separate reachability overflow policy and independent alerting
 on pressure, as well as operator acceptance of the deferred component
 semantics. No automatic deletion of pending work, cap increase, or deployment.
+Exact candidate `06ae2a3351fcbb82a200b98e6a9dc1a8edc6777d`, CI #97 SUCCESS
+4/4 (45 system records, RET-E2E-05/06 PASS), merged PR #32 at
+`def0b537303e7b74b6262f1f0bcfee4f7a8e7d0f`.
+
+
+## REL-001 slice 4 / REL-006 — critical reachability pressure (candidate)
+
+New detailed reachability OPEN reserves space for both source events before
+admission (4096 event cap). Existing legacy OPEN occupying the last slot may
+close once (at most cap+1 for that legacy episode); subsequent OPEN must again
+reserve two slots. Normal terminal history compaction is unchanged.
+When only protected history remains, migration 0012 permits a bounded
+one-row-per-gateway current outage reserve. The watchdog still records the
+actual LOST state and outage identity; two fresh beats still recover it.
+The deferred OPEN has original detection epoch/time, but no detailed incident
+or outbox intent until promoted. It does NOT mean a notification was sent.
+No previous pending intent is dropped and no historical timestamp fabricated.
+
+While the deferred outage remains current, try promotion at most every 30s
+per epoch (immediate on epoch change and on confirmed recovery). If two
+slots become available, create the original LOST source/incident/outbox with
+the same identity and original observation epoch/time. On recovery, a
+promoted episode follows normal settlement/coalescing. If there is still
+no space at recovery, clear the active reserve and increment
+unrecorded_recoveries; no fabricated notification or unbounded replay.
+Durable invariant: deferred_opens = promoted_opens + unrecorded_recoveries
++ active reserve (0/1). All state/queue changes share the receipt/watchdog
+transaction; DB errors still fail closed.
+
+Local pressure-status adds deferred_outages, promoted_outages,
+unrecorded_recoveries and active_deferred_outage for reachability.
+GET /health/coverage is a separate aggregate, no-store diagnostic:
+503 for active deferred reachability, any unrecorded recovery or historical
+component deferral; 200 means no recorded history gap under this policy,
+not provider receipt, transport reachability or complete monitoring evidence.
+It does not gate ingestion, replace /health/ready or trigger automatic
+restart. Historical gaps persist; operator reconciliation/acknowledgment
+and external metamonitor delivery are still required before production.
+Promotion resolves an active deferred marker, but is not proof of receipt
+or that the original alert deadline was met.
+
+RET-E2E-07/08/09 seed 4096 actual source events with protected pending
+intents, wait the real 100-second watchdog, preserve the current outage
+across a real restart, accept two fresh beats (duplicate does not recover),
+verify persistent coverage gap when still full, then rehearse promotion in
+an isolated verified snapshot with offline synthetic capacity relief.
+No provider receipt is claimed from the fixture relief. Clock-driven
+regression checks promotion after actual queue settlement API, 30s retry
+boundary, and legacy recovery slot. No real router or VPS deployment.
 Candidate CI pending.
