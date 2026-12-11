@@ -33,7 +33,7 @@ def delivery_snapshot(path: Path) -> dict[str, dict[str, int]]:
             conn.execute("PRAGMA query_only=ON")
             conn.execute("BEGIN")
             revisions = conn.execute("SELECT version_num FROM alembic_version").fetchall()
-            if revisions != [("0011_component_pressure",)]:
+            if revisions != [("0012_reachability_pressure",)]:
                 raise DeliveryDiagnosticsError("delivery diagnostics unavailable")
             rows = conn.execute(
                 """
