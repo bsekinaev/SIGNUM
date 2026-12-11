@@ -344,3 +344,59 @@ def test_persisted_delivery_diagnostics_missing_and_invalid(tmp_path: Path) -> N
     with pytest.raises(DeliveryDiagnosticsError, match="delivery diagnostics unavailable"):
         delivery_snapshot(invalid)
     assert invalid.read_bytes() == b"not a database"
+
+
+def test_long_retry_channel_pause_and_restart(
+    lab: tuple[Engine, AdmissionStore, Clock, str],
+) -> None:
+    engine, store, clock, _ = lab
+    queue = DeliveryQueue(store)
+    lease = queue.claim("telegram")
+    email = queue.claim("email")
+    assert lease is not None and email is not None
+    delay = 86_401_000
+    assert queue.finish(lease, Result("RETRY", delay))
+    assert queue.finish(email, Result("ACCEPTED"))
+    database = engine.url.database
+    assert database is not None
+    snapshot = delivery_snapshot(Path(database))
+    assert snapshot["telegram"]["recorded_pause_delay_ms"] == delay
+    assert snapshot["telegram"]["manual_hold"] == 0
+    clock.now += 86_400_000
+    assert queue.claim("telegram") is None
+    clock.now = 10
+    replacement = DeliveryQueue(AdmissionStore.activate(engine, clock))
+    assert replacement.claim("telegram") is None
+    clock.now += delay - 1
+    assert replacement.claim("telegram") is None
+    clock.now += 1
+    again = replacement.claim("telegram")
+    assert again is not None and again.attempt_no == 2
+
+
+def test_overlong_retry_manual_hold_survives_restart(
+    lab: tuple[Engine, AdmissionStore, Clock, str],
+) -> None:
+    engine, store, clock, token = lab
+    queue = DeliveryQueue(store)
+    lease = queue.claim("telegram")
+    email = queue.claim("email")
+    assert lease is not None and email is not None
+    assert queue.finish(lease, Result("RETRY", hold=True))
+    assert queue.finish(email, Result("ACCEPTED"))
+    recover(store, clock, token)
+    email_recovery = queue.claim("email")
+    assert email_recovery is not None and email_recovery.kind == "RECOVERED"
+    assert queue.finish(email_recovery, Result("ACCEPTED"))
+    clock.now += 40 * 86_400_000
+    assert queue.claim("telegram") is None
+    clock.now = 10
+    replacement = DeliveryQueue(AdmissionStore.activate(engine, clock))
+    assert replacement.claim("telegram") is None
+    database = engine.url.database
+    assert database is not None
+    snapshot = delivery_snapshot(Path(database))
+    assert snapshot["telegram"]["manual_hold"] == 1
+    assert snapshot["telegram"]["pending"] == 1
+    assert snapshot["email"]["accepted"] == 2
+    assert snapshot["email"]["manual_hold"] == 0
