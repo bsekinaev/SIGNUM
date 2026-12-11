@@ -18,10 +18,10 @@ def _child(provider: Provider, lease: Lease, output: Connection) -> None:
     try:
         try:
             result = provider.deliver(lease)
-            safe = Result(result.outcome, result.retry_after_ms)
+            safe = Result(result.outcome, result.retry_after_ms, result.hold)
         except Exception:
             safe = Result("UNKNOWN")
-        output.send_bytes(f"{safe.outcome}:{safe.retry_after_ms}".encode("ascii"))
+        output.send_bytes(f"{safe.outcome}:{safe.retry_after_ms}:{int(safe.hold)}".encode("ascii"))
     except Exception:
         # No provider exceptions, credentials, or payloads in logs or IPC.
         pass
@@ -31,10 +31,10 @@ def _child(provider: Provider, lease: Lease, output: Connection) -> None:
 
 def _decode(raw: bytes) -> Result:
     try:
-        outcome, delay = raw.decode("ascii").split(":")
-        if outcome not in get_args(Outcome) or not delay.isdecimal():
+        outcome, delay, hold = raw.decode("ascii").split(":")
+        if outcome not in get_args(Outcome) or not delay.isdecimal() or hold not in ("0", "1"):
             return Result("UNKNOWN")
-        return Result(cast(Outcome, outcome), int(delay))
+        return Result(cast(Outcome, outcome), int(delay), hold == "1")
     except (ValueError, OverflowError):
         return Result("UNKNOWN")
 
