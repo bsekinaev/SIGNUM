@@ -90,7 +90,7 @@ jobs:
   system-e2e:
     name: System E2E (real TCP and process)
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -121,6 +121,9 @@ jobs:
 
       - name: Execute incident retention pressure qualification
         run: uv run --locked python scripts/e2e/retention_pressure.py
+
+      - name: Execute critical reachability pressure qualification
+        run: uv run --locked python scripts/e2e/reachability_pressure.py
 
       - name: Execute bounded ordered sample qualification
         run: uv run --locked python scripts/e2e/ordered_samples.py
