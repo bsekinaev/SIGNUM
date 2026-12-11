@@ -308,7 +308,7 @@ def run(lab: Lab) -> None:
         assert restored.query("PRAGMA integrity_check") == [("ok",)]
         assert restored.query("PRAGMA foreign_key_check") == []
         assert lab.query("SELECT state FROM reachability") == [("ONLINE",)]
-        report("BACKUP-E2E-02", boundary="restored copy boots, fences old session, preserves episode")
+        report("BACKUP-E2E-02", boundary="restored server fences old session, preserves outage")
     finally:
         restored.kill()
 
