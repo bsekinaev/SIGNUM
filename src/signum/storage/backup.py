@@ -11,7 +11,7 @@ from pathlib import Path
 
 from signum.storage.owner import DatabaseOwner
 
-REVISION = "0008_vpn_correlation"
+REVISION = "0009_channel_pause"
 COPY_TIMEOUT_SECONDS = 30.0
 
 
