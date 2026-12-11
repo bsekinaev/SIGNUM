@@ -138,7 +138,7 @@ def run(lab: Lab, restored: Lab) -> None:
     assert restored.query("PRAGMA integrity_check") == [("ok",)]
     assert restored.query("PRAGMA foreign_key_check") == []
     assert lab.query("SELECT * FROM notification_outbox ORDER BY outbox_id") == original
-    report("RET-E2E-09", boundary="isolated restored outage promoted with original identity and time")
+    report("RET-E2E-09", boundary="restored outage promoted with original identity and time")
 
 
 def main() -> None:
