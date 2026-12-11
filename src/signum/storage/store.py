@@ -339,3 +339,24 @@ class AdmissionStore:
                 self._now(conn)
         except SQLAlchemyError:
             raise ProtocolError("UNAVAILABLE") from None
+
+
+    def coverage_gap(self) -> str | None:
+        """Aggregate persisted history gaps, not transport readiness or provider receipt."""
+        try:
+            with self.engine.connect() as conn:
+                conn.exec_driver_sql("BEGIN")
+                self._now(conn)
+                if _row(
+                    conn,
+                    """
+                    SELECT 1 FROM reachability_pressure
+                    WHERE outage_id IS NOT NULL OR unrecorded_recoveries>0 LIMIT 1
+                    """,
+                ):
+                    return "reachability_history_gap"
+                if _row(conn, "SELECT 1 FROM component_pressure LIMIT 1"):
+                    return "component_history_gap"
+                return None
+        except SQLAlchemyError:
+            raise ProtocolError("UNAVAILABLE") from None
