@@ -29,9 +29,7 @@ def _room(conn: Connection, gateway: str, epoch: str, now: int, cap: int) -> boo
     return _count(conn, gateway) <= cap - 2
 
 
-def _append(
-    conn: Connection, gateway: str, outage: str, kind: str, epoch: str, now: int
-) -> None:
+def _append(conn: Connection, gateway: str, outage: str, kind: str, epoch: str, now: int) -> None:
     execute(
         conn,
         """
@@ -50,7 +48,9 @@ def _append(
 def open_outage(
     conn: Connection, gateway: str, outage: str, epoch: str, now: int, cap: int
 ) -> None:
-    active = row(conn, "SELECT outage_id FROM reachability_pressure WHERE gateway_id=:id", id=gateway)
+    active = row(
+        conn, "SELECT outage_id FROM reachability_pressure WHERE gateway_id=:id", id=gateway
+    )
     if active is not None and active["outage_id"] is not None:
         raise ProtocolError("UNAVAILABLE")
     if _room(conn, gateway, epoch, now, cap):
@@ -95,7 +95,8 @@ def promote(
     if not _room(conn, gateway, epoch, now, cap):
         execute(
             conn,
-            "UPDATE reachability_pressure SET retry_epoch=:epoch,retry_ms=:now WHERE gateway_id=:id",
+            "UPDATE reachability_pressure SET retry_epoch=:epoch,retry_ms=:now "
+            "WHERE gateway_id=:id",
             id=gateway,
             epoch=epoch,
             now=now,
