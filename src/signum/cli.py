@@ -6,12 +6,14 @@ from pathlib import Path
 import uvicorn
 
 from signum.api import create_app
+from signum.protocol.models import ProtocolError
 from signum.providers.config import configured_providers
 from signum.runtime import require_database
 from signum.settings import Settings
 from signum.storage.backup import BackupError, backup_database
 from signum.storage.delivery_diagnostics import DeliveryDiagnosticsError, delivery_snapshot
 from signum.storage.engine import database_engine, migrate
+from signum.storage.hold_release import release_hold
 from signum.storage.owner import DatabaseOwner
 from signum.storage.store import AdmissionStore
 
@@ -35,7 +37,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     backup = subcommands.add_parser("backup-db", help="Create a verified offline SQLite backup")
     backup.add_argument("source", type=Path)
     backup.add_argument("destination", type=Path)
+    release = subcommands.add_parser(
+        "release-channel-hold", help="Offline release of an independently cleared provider hold"
+    )
+    release.add_argument("path", type=Path)
+    release.add_argument("channel", choices=("telegram", "email"))
+    release.add_argument("--confirm-provider-cleared", action="store_true", required=True)
     args = parser.parse_args(argv)
+    if args.command == "release-channel-hold":
+        try:
+            if not args.path.is_file():
+                raise RuntimeError("hold release refused")
+            owner = DatabaseOwner.acquire(args.path)
+            try:
+                engine = require_database(args.path)
+                try:
+                    release_hold(engine, args.channel)
+                finally:
+                    engine.dispose()
+            finally:
+                owner.close()
+        except (RuntimeError, ProtocolError):
+            parser.exit(1, "hold release refused\n")
+        print("CHANNEL_HOLD_RELEASED")
+        return 0
     if args.command == "backup-db":
         try:
             backup_database(args.source, args.destination)
