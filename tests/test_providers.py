@@ -30,7 +30,8 @@ LEASE = Lease(
         (200, {"ok": False, "error_code": 403}, "PERM_FAILED", 0),
         (429, {"parameters": {"retry_after": 90}}, "RETRY", 90_000),
         (429, {}, "RETRY", 60_000),
-        (429, {"parameters": {"retry_after": 86401}}, "PERM_FAILED", 0),
+        (429, {"parameters": {"retry_after": 86401}}, "RETRY", 86_401_000),
+        (429, {"parameters": {"retry_after": 2592000}}, "RETRY", 2_592_000_000),
         (401, {}, "PERM_FAILED", 0),
         (403, {}, "PERM_FAILED", 0),
         (302, {}, "PERM_FAILED", 0),
@@ -40,6 +41,15 @@ LEASE = Lease(
 def test_telegram_result(status: int, payload: object, outcome: str, delay: int) -> None:
     result = telegram.classify(status, json.dumps(payload).encode())
     assert (result.outcome, result.retry_after_ms) == (outcome, delay)
+
+
+def test_telegram_overlong_retry_holds_channel() -> None:
+    for status, payload in (
+        (429, {"parameters": {"retry_after": 2592001}}),
+        (200, {"ok": False, "error_code": 429, "parameters": {"retry_after": 10**100}}),
+    ):
+        result = telegram.classify(status, json.dumps(payload).encode())
+        assert result.outcome == "RETRY" and result.hold and result.retry_after_ms == 0
 
 
 def test_telegram_invalid_ack() -> None:
