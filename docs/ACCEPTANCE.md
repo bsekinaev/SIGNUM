@@ -61,3 +61,25 @@ The fault suite also isolates its server in a new Linux process group and kills 
 
 ## REL-002 slice 1 — simultaneous VPN correlation
 Migration 0008 adds CORRELATED_VPN to the existing durable outbox reason while preserving all IDs, leases, attempts and deadlines. Technical MAIN/Torrent/BOTH incidents remain independent. Only untouched same-cycle individual OPEN intents are suppressed in the same writer transaction as the aggregate OPEN. A suppressed individual recovery is also suppressed; after aggregate recovery, a still-open child is released for notification. Previously attempted messages (including ambiguous attempts) are never rewritten by this policy. No cross-gateway or DNS/Health Core suppression, no claim of root cause, and no retrospective rewrite of old history. Local CUDY notification ownership and WAN/reachability escalation remain separate REL-002 work. Existing mixed/fault E2E now use independent DNS and Health Core incidents to retain the multi-job/provider failure boundary without depending on redundant VPN alerts. New real TLS network correlation E2E tests simultaneous failures, partial recovery, prior individually delivered OPEN and independent recovery. No production changes.
+
+
+## REL-004 slice 1 — persisted delivery diagnostics (candidate)
+
+`signum delivery-status /path/to/signum.sqlite3` reads aggregate per-channel
+outbox counts from the existing database through a read-only SQLite connection.
+It does not acquire runtime ownership, create a database, activate an admission
+epoch, start providers, expose credentials, or publish an HTTP endpoint. Output
+schema 1 distinguishes pending, inflight, terminal unknown, permanent failures,
+accepted, coalesced, and terminal failures associated with currently open
+incidents. Counts cover retained history, not actual recipient receipt or current
+worker progress. No monotonic deadline comparisons across epochs. Exit 0 means
+the snapshot was read, not that delivery is healthy; unreadable/missing or
+incompatible storage returns exit 1 without a raw exception.
+
+Qualification: unit/integration cases for pending and exhausted attempts,
+recovery, invalid/missing storage; NET-E2E-06 invokes the actual CLI during
+the existing real TLS rejection scenario, with independent SMTP receipt.
+It verifies the terminal counts, unchanged admission epoch/outbox and separate
+monitoring readiness. No production changes. Candidate results are NOT_TESTED
+until exact-SHA CI completes. This does not resolve backlog retention,
+long Retry-After policy, external monitoring or physical/LIVE acceptance.

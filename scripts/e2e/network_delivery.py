@@ -247,6 +247,19 @@ def reject_tls(path: Path, telegram: TelegramSink, smtp: Sink, cert: Path) -> No
             "SELECT state FROM notification_outbox WHERE channel='email'",
             [("ACCEPTED",)],
         )
+        epoch = lab.query("SELECT epoch FROM admission_epoch")
+        outbox = lab.query("SELECT outbox_id,state,attempt_count FROM notification_outbox")
+        diagnostic = json.loads(lab.cli("delivery-status", str(lab.db)))
+        assert diagnostic["scope"] == "persisted_outbox"
+        assert diagnostic["schema_version"] == 1
+        assert diagnostic["channels"]["telegram"]["permanent_failures"] == 3
+        assert diagnostic["channels"]["telegram"]["open_incident_terminal_failures"] == 3
+        assert diagnostic["channels"]["telegram"]["pending"] == 0
+        assert diagnostic["channels"]["email"]["accepted"] == 1
+        assert lab.query("SELECT epoch FROM admission_epoch") == epoch
+        assert lab.query("SELECT outbox_id,state,attempt_count FROM notification_outbox") == outbox
+        assert lab.request("/health/ready")[0] == 200
+        report("NET-E2E-06", boundary="actual CLI reads terminal delivery failures during runtime")
         graceful(lab)
         report("NET-E2E-05", boundary="real TLS hostname rejection, no HTTP send, email unaffected")
     finally:
