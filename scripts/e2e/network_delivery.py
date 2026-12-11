@@ -270,9 +270,7 @@ def reject_tls(path: Path, telegram: TelegramSink, smtp: Sink, cert: Path) -> No
         lab.kill()
 
 
-def long_pause(
-    path: Path, telegram: TelegramSink, smtp: Sink, cert: Path, delay: int
-) -> None:
+def long_pause(path: Path, telegram: TelegramSink, smtp: Sink, cert: Path, delay: int) -> None:
     telegram.long_delay = delay
     count = telegram.count
     hold = delay > 2_592_000
