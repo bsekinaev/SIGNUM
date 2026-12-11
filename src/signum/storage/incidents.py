@@ -60,7 +60,25 @@ def record_component(
         if int(count["n"]) >= MAX_COMPONENT_EPISODES:
             removed = prune_completed(conn, gateway_id, category, epoch, now)
             if int(count["n"]) - removed >= MAX_COMPONENT_EPISODES:
-                raise ProtocolError("UNAVAILABLE")
+                # A confirmed component failure cannot consume the reachability
+                # receipt when only protected history remains. Count the deferred
+                # threshold crossing, not a fabricated incident or recovery.
+                execute(
+                    conn,
+                    """
+                    INSERT INTO component_pressure(
+                        gateway_id,category,deferred_count,last_epoch,last_ms
+                    ) VALUES (:gateway,:category,1,:epoch,:now)
+                    ON CONFLICT(gateway_id,category) DO UPDATE SET
+                        deferred_count=deferred_count+1,
+                        last_epoch=excluded.last_epoch,last_ms=excluded.last_ms
+                    """,
+                    gateway=gateway_id,
+                    category=category,
+                    epoch=epoch,
+                    now=now,
+                )
+                return
         episode = secrets.token_hex(16)
     else:
         active = row(
