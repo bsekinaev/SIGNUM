@@ -10,6 +10,7 @@ from sqlalchemy import Engine, text
 from signum.protocol.admission import token_digest
 from signum.protocol.models import ProtocolError
 from signum.storage import monitoring
+from signum.storage.delivery import DeliveryQueue, Result
 from signum.storage.engine import database_engine, migrate
 from signum.storage.store import AdmissionStore
 from signum.storage.watchdog import run_watchdog
@@ -430,3 +431,107 @@ def test_explicit_unknown_and_unverified_lan(db: tuple[Engine, AdmissionStore, C
     clock.now += 30_000
     store.ingest(token, beat(store, token, sid, 3))
     assert view(store).components["wan"] == "STALE"
+
+
+def _fill_reachability(store: AdmissionStore, clock: Clock, token: str) -> None:
+    clock.now += 100_000
+    store.watchdog_tick()
+    assert view(store).state == "LOST"
+    sid = session(store, token)
+    store.ingest(token, beat(store, token, sid))
+    store.ingest(token, beat(store, token, sid, 2))
+    assert view(store).state == "ONLINE"
+
+
+def test_reachability_pressure_keeps_current_state_and_old_intents(
+    db: tuple[Engine, AdmissionStore, Clock], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine, store, clock = db
+    monkeypatch.setattr(monitoring, "MAX_REACHABILITY_EVENTS", 2)
+    token = store.provision(GATEWAY)
+    _fill_reachability(store, clock, token)
+    with engine.connect() as conn:
+        original = conn.exec_driver_sql("SELECT * FROM notification_outbox").all()
+    clock.now += 100_000
+    store.watchdog_tick()
+    outage = view(store).outage_id
+    assert outage is not None and view(store).state == "LOST"
+    assert store.coverage_gap() == "reachability_history_gap"
+    clock.now = 10
+    replacement = AdmissionStore.activate(engine, clock)
+    assert view(replacement).outage_id == outage
+    assert replacement.coverage_gap() == "reachability_history_gap"
+    sid = session(replacement, token)
+    first = beat(replacement, token, sid)
+    assert replacement.ingest(token, first).status == "ACCEPTED"
+    assert replacement.ingest(token, first).status == "DUPLICATE"
+    assert view(replacement).state == "RECOVERING"
+    assert replacement.ingest(token, beat(replacement, token, sid, 2)).status == "ACCEPTED"
+    assert view(replacement).state == "ONLINE"
+    assert replacement.coverage_gap() == "reachability_history_gap"
+    with engine.connect() as conn:
+        assert conn.exec_driver_sql("SELECT * FROM notification_outbox").all() == original
+        assert conn.exec_driver_sql(
+            "SELECT deferred_opens,promoted_opens,unrecorded_recoveries,outage_id "
+            "FROM reachability_pressure"
+        ).all() == [(1, 0, 1, None)]
+        assert conn.exec_driver_sql("SELECT count(*) FROM reachability_events").scalar_one() == 2
+
+
+def test_reachability_pressure_promotes_original_outage_after_queue_settlement(
+    db: tuple[Engine, AdmissionStore, Clock], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine, store, clock = db
+    monkeypatch.setattr(monitoring, "MAX_REACHABILITY_EVENTS", 2)
+    token = store.provision(GATEWAY)
+    _fill_reachability(store, clock, token)
+    clock.now += 100_000
+    store.watchdog_tick()
+    outage = view(store).outage_id
+    detected = clock.now
+    assert outage is not None
+    queue = DeliveryQueue(store)
+    for channel in ("telegram", "email"):
+        lease = queue.claim(channel)
+        assert lease is not None and lease.kind == "RECOVERED"
+        assert queue.finish(lease, Result("ACCEPTED"))
+    clock.now += 29_999
+    store.watchdog_tick()
+    assert store.coverage_gap() == "reachability_history_gap"
+    clock.now += 1
+    store.watchdog_tick()
+    assert store.coverage_gap() is None
+    with engine.connect() as conn:
+        assert conn.exec_driver_sql(
+            "SELECT outage_id,kind,epoch,observed_ms FROM reachability_events"
+        ).all() == [(outage, "LOST", store.epoch, detected)]
+        assert conn.exec_driver_sql(
+            "SELECT deferred_opens,promoted_opens,unrecorded_recoveries,outage_id "
+            "FROM reachability_pressure"
+        ).all() == [(1, 1, 0, None)]
+    sid = session(store, token)
+    store.ingest(token, beat(store, token, sid))
+    store.ingest(token, beat(store, token, sid, 2))
+    assert view(store).state == "ONLINE"
+    with engine.connect() as conn:
+        assert conn.exec_driver_sql("SELECT count(*) FROM reachability_events").scalar_one() == 2
+        assert conn.exec_driver_sql("PRAGMA foreign_key_check").all() == []
+
+
+def test_legacy_full_open_retains_recovery_slot(
+    db: tuple[Engine, AdmissionStore, Clock], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine, store, clock = db
+    token = store.provision(GATEWAY)
+    clock.now += 100_000
+    store.watchdog_tick()
+    outage = view(store).outage_id
+    monkeypatch.setattr(monitoring, "MAX_REACHABILITY_EVENTS", 1)
+    sid = session(store, token)
+    store.ingest(token, beat(store, token, sid))
+    store.ingest(token, beat(store, token, sid, 2))
+    assert view(store).state == "ONLINE"
+    with engine.connect() as conn:
+        assert conn.exec_driver_sql(
+            "SELECT outage_id,kind FROM reachability_events ORDER BY event_id"
+        ).all() == [(outage, "LOST"), (outage, "RECOVERED")]
