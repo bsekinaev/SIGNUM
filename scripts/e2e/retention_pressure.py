@@ -84,9 +84,7 @@ def terminal_pressure(lab: Lab) -> None:
     assert lab.query(
         "SELECT permanent_failures,terminal_unknown FROM retention_delivery_totals"
     ) == [(8, 8)]
-    assert lab.query(
-        "SELECT count(*) FROM incidents WHERE incident_id BETWEEN 3 AND 18"
-    ) == [(0,)]
+    assert lab.query("SELECT count(*) FROM incidents WHERE incident_id BETWEEN 3 AND 18") == [(0,)]
     assert lab.query("""
         SELECT e.incident_id,o.state FROM notification_outbox o
         JOIN incident_events e USING(event_id)
