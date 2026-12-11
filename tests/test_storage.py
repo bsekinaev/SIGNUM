@@ -67,7 +67,7 @@ def test_migration_settings_and_persisted_digest(
         row = conn.execute(text("SELECT credential_digest FROM gateways")).one()
         assert row[0] == token_digest(token)
         assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-            "0011_component_pressure"
+            "0012_reachability_pressure"
         )
     assert store.last_seen(GATEWAY) is None
 
