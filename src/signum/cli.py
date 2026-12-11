@@ -15,6 +15,7 @@ from signum.storage.delivery_diagnostics import DeliveryDiagnosticsError, delive
 from signum.storage.engine import database_engine, migrate
 from signum.storage.hold_release import release_hold
 from signum.storage.owner import DatabaseOwner
+from signum.storage.pressure_diagnostics import PressureDiagnosticsError, pressure_snapshot
 from signum.storage.store import AdmissionStore
 
 
@@ -43,7 +44,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     release.add_argument("path", type=Path)
     release.add_argument("channel", choices=("telegram", "email"))
     release.add_argument("--confirm-provider-cleared", action="store_true", required=True)
+    pressure = subcommands.add_parser("pressure-status", help="Read persisted storage pressure")
+    pressure.add_argument("path", type=Path)
     args = parser.parse_args(argv)
+    if args.command == "pressure-status":
+        try:
+            categories = pressure_snapshot(args.path)
+        except PressureDiagnosticsError:
+            parser.exit(1, "pressure diagnostics unavailable\n")
+        print(
+            json.dumps(
+                {"schema_version": 1, "scope": "storage_pressure", "categories": categories},
+                sort_keys=True,
+            )
+        )
+        return 0
     if args.command == "release-channel-hold":
         try:
             if not args.path.is_file():
