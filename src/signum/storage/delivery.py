@@ -13,7 +13,8 @@ Channel = Literal["telegram", "email"]
 Outcome = Literal["ACCEPTED", "RETRY", "PERM_FAILED", "UNKNOWN"]
 MAX_ATTEMPTS = 6
 LEASE_MS = 60_000
-MAX_RETRY_AFTER_MS = 86_400_000
+MAX_ITEM_DELAY_MS = 86_400_000
+MAX_RETRY_AFTER_MS = 30 * MAX_ITEM_DELAY_MS
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,7 @@ class Lease:
 class Result:
     outcome: Outcome
     retry_after_ms: int = 0
+    hold: bool = False
 
     def __post_init__(self) -> None:
         if self.outcome not in ("ACCEPTED", "RETRY", "PERM_FAILED", "UNKNOWN"):
@@ -39,7 +41,9 @@ class Result:
         if (
             type(self.retry_after_ms) is not int
             or not 0 <= self.retry_after_ms <= MAX_RETRY_AFTER_MS
+            or type(self.hold) is not bool
             or (self.retry_after_ms and self.outcome != "RETRY")
+            or (self.hold and (self.outcome != "RETRY" or self.retry_after_ms != 0))
         ):
             raise ValueError("invalid retry delay")
 
@@ -87,7 +91,7 @@ def _settle(conn: Connection, item: RowMapping, result: Result, epoch: str, now:
         elif int(item["attempt_count"]) < MAX_ATTEMPTS:
             delay = max(
                 min(3_600_000, 15_000 * 2 ** (int(item["attempt_count"]) - 1)),
-                result.retry_after_ms,
+                min(MAX_ITEM_DELAY_MS, result.retry_after_ms),
             )
         elif result.outcome == "RETRY":
             state = "PERM_FAILED"
@@ -105,7 +109,7 @@ def _settle(conn: Connection, item: RowMapping, result: Result, epoch: str, now:
         delay=delay,
         id=item["outbox_id"],
     )
-    if result.retry_after_ms:
+    if result.retry_after_ms or result.hold:
         execute(
             conn,
             """
@@ -116,8 +120,8 @@ def _settle(conn: Connection, item: RowMapping, result: Result, epoch: str, now:
             """,
             channel=item["channel"],
             epoch=epoch,
-            until=now + result.retry_after_ms,
-            delay=result.retry_after_ms,
+            until=None if result.hold else now + result.retry_after_ms,
+            delay=None if result.hold else result.retry_after_ms,
         )
 
 
@@ -174,7 +178,7 @@ class DeliveryQueue:
             c=channel,
         )
         pause = row(conn, "SELECT until_ms FROM delivery_channel_pause WHERE channel=:c", c=channel)
-        if pause is not None and int(pause["until_ms"]) > now:
+        if pause is not None and (pause["until_ms"] is None or int(pause["until_ms"]) > now):
             return None
         candidate = row(
             conn,
