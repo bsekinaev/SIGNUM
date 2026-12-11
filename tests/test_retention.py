@@ -45,14 +45,18 @@ def test_prune_preserves_unresolved_and_rolls_back(tmp_path: Path) -> None:
             prune_completed(conn, GATEWAY, "MAIN_VPN_DOWN", store.epoch, store._now(conn))
         with _writer(engine) as conn:
             assert conn.execute(text("SELECT count(*) FROM incidents")).scalar_one() == 4
+            assert conn.exec_driver_sql("SELECT * FROM retention_delivery_totals").all() == []
             conn.exec_driver_sql("DROP TRIGGER fail_retention")
             removed = prune_completed(conn, GATEWAY, "MAIN_VPN_DOWN", store.epoch, store._now(conn))
-            assert removed == 1
+            assert removed == 2
         with engine.connect() as conn:
             ids = conn.execute(text("SELECT incident_id FROM incidents ORDER BY incident_id")).all()
-            assert ids == [(2,), (3,), (4,)]
+            assert ids == [(3,), (4,)]
             total = text("SELECT episodes_removed FROM retention_totals")
-            assert conn.execute(total).scalar_one() == 1
+            assert conn.execute(total).scalar_one() == 2
+            assert conn.exec_driver_sql(
+                "SELECT channel,permanent_failures,terminal_unknown FROM retention_delivery_totals"
+            ).all() == [("telegram", 1, 0)]
             assert conn.exec_driver_sql("PRAGMA foreign_key_check").all() == []
     finally:
         engine.dispose()
@@ -94,6 +98,49 @@ def test_reachability_sources_and_attempts_removed_atomically(tmp_path: Path) ->
                 "reachability_events",
             ):
                 assert conn.exec_driver_sql(f"SELECT count(*) FROM {table}").scalar_one() == 0
+            assert conn.exec_driver_sql("PRAGMA foreign_key_check").all() == []
+    finally:
+        engine.dispose()
+
+
+def test_prune_keeps_scheduled_unknown_and_inflight(tmp_path: Path) -> None:
+    engine = database_engine(tmp_path / "pending.sqlite3")
+    try:
+        migrate(engine)
+        store = AdmissionStore.activate(engine)
+        store.provision(GATEWAY)
+        with _writer(engine) as conn:
+            now = store._now(conn)
+            for _ in range(3):
+                record_component(conn, GATEWAY, "MAIN_VPN_DOWN", "OPEN", store.epoch, now)
+                record_component(conn, GATEWAY, "MAIN_VPN_DOWN", "RECOVERED", store.epoch, now)
+            conn.exec_driver_sql("""
+                UPDATE notification_outbox SET state='UNKNOWN',attempt_count=6
+                WHERE event_id IN (
+                    SELECT event_id FROM incident_events WHERE incident_id=1 AND kind='RECOVERED'
+                )
+            """)
+            conn.exec_driver_sql("""
+                UPDATE notification_outbox SET state='UNKNOWN',attempt_count=1,
+                    schedule_epoch='old',due_ms=15000,delay_ms=15000
+                WHERE event_id IN (
+                    SELECT event_id FROM incident_events WHERE incident_id=2 AND kind='RECOVERED'
+                )
+            """)
+            conn.exec_driver_sql("""
+                UPDATE notification_outbox SET state='INFLIGHT',attempt_count=1,
+                    lease_epoch='old',lease_token='fixture',lease_until_ms=60000
+                WHERE event_id IN (
+                    SELECT event_id FROM incident_events WHERE incident_id=3 AND kind='RECOVERED'
+                )
+            """)
+            assert prune_completed(conn, GATEWAY, "MAIN_VPN_DOWN", store.epoch, now) == 1
+            assert conn.exec_driver_sql(
+                "SELECT incident_id FROM incidents ORDER BY incident_id"
+            ).all() == [(2,), (3,)]
+            assert conn.exec_driver_sql(
+                "SELECT channel,permanent_failures,terminal_unknown FROM retention_delivery_totals"
+            ).all() == [("telegram", 0, 1)]
             assert conn.exec_driver_sql("PRAGMA foreign_key_check").all() == []
     finally:
         engine.dispose()
