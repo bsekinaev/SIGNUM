@@ -48,7 +48,9 @@ def pressure_snapshot(path: Path) -> list[dict[str, str | int]]:
                 """)
             }
             events = dict(
-                conn.execute("SELECT gateway_id,count(*) FROM reachability_events GROUP BY gateway_id")
+                conn.execute(
+                    "SELECT gateway_id,count(*) FROM reachability_events GROUP BY gateway_id"
+                )
             )
             deferred = {
                 (gateway, category): count
