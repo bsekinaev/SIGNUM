@@ -124,9 +124,9 @@ def run(lab: Lab, restored: Lab) -> None:
     restored.launch()
     assert restored.query("SELECT outage_id FROM reachability") == [(outage,)]
     assert restored.query(
-        "SELECT epoch,observed_ms FROM reachability_events "
-        f"WHERE outage_id='{outage}' AND kind='LOST'"
-    ) == [detected]
+        "SELECT outage_id,epoch,observed_ms FROM reachability_events "
+        "WHERE epoch!='fixture' AND kind='LOST'"
+    ) == [(outage, *detected)]
     assert restored.active() == {"REACHABILITY_LOST"}
     assert restored.query(
         "SELECT deferred_opens,promoted_opens,unrecorded_recoveries,outage_id "
