@@ -107,6 +107,68 @@ def terminal_pressure(lab: Lab) -> None:
     report("RET-E2E-04", boundary="real restart preserves terminal failure accounting")
 
 
+def pending_pressure(lab: Lab) -> None:
+    lab.setup()
+    seed(lab)
+    # Offline fixture: every recovered episode has a protected pending intent.
+    with closing(sqlite3.connect(lab.db)) as conn, conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("""
+            DELETE FROM delivery_attempts WHERE outbox_id IN (
+                SELECT o.outbox_id FROM notification_outbox o
+                JOIN incident_events e USING(event_id) WHERE e.kind='RECOVERED'
+            )
+        """)
+        conn.execute("""
+            UPDATE notification_outbox SET state='QUEUED',reason=NULL,attempt_count=0
+            WHERE event_id IN (SELECT event_id FROM incident_events WHERE kind='RECOVERED')
+        """)
+    original = lab.query("SELECT * FROM notification_outbox ORDER BY outbox_id")
+    lab.launch()
+    sid = lab.session()
+    for seq in range(1, 7):
+        lab.beat(sid, seq, seq)
+        time.sleep(1.2)
+    assert lab.active() == {"TORRENT_VPN_DOWN", "BOTH_VPN_DOWN"}
+    assert lab.query("SELECT state FROM reachability") == [("ONLINE",)]
+    assert lab.query("SELECT deferred_count FROM component_pressure") == [(2,)]
+    assert lab.query("SELECT count(*) FROM incidents WHERE category='MAIN_VPN_DOWN'") == [(CAP,)]
+    assert lab.query("SELECT * FROM notification_outbox ORDER BY outbox_id")[: len(original)] == (
+        original
+    )
+    assert lab.query("SELECT * FROM retention_totals") == []
+    status = json.loads(lab.cli("pressure-status", str(lab.db)))
+    main = next(item for item in status["categories"] if item["category"] == "MAIN_VPN_DOWN")
+    assert main["at_capacity"] == 1
+    assert main["pending_episodes"] == CAP
+    assert main["deferred_thresholds"] == 2
+    assert lab.request("/health/ready")[0] == 200
+    report("RET-E2E-05", boundary="all pending cap, real heartbeat and independent VPN incidents")
+    lab.kill()
+
+    # Simulate capacity becoming available only in the stopped synthetic fixture.
+    # This is not a production settlement or proof of provider receipt.
+    with closing(sqlite3.connect(lab.db)) as conn, conn:
+        conn.execute("""
+            UPDATE notification_outbox SET state='ACCEPTED'
+            WHERE event_id IN (
+                SELECT event_id FROM incident_events WHERE incident_id=1 AND kind='RECOVERED'
+            )
+        """)
+    lab.launch()
+    sid = lab.session()
+    for seq, sample in enumerate(range(7, 10), start=1):
+        lab.beat(sid, seq, sample)
+        time.sleep(1.2)
+    assert lab.active() == {"MAIN_VPN_DOWN", "TORRENT_VPN_DOWN", "BOTH_VPN_DOWN"}
+    assert lab.query("SELECT episodes_removed FROM retention_totals") == [(1,)]
+    assert lab.query("SELECT deferred_count FROM component_pressure") == [(2,)]
+    assert lab.query("SELECT count(*) FROM incidents WHERE category='MAIN_VPN_DOWN'") == [(CAP,)]
+    assert lab.query("PRAGMA integrity_check") == [("ok",)]
+    assert lab.query("PRAGMA foreign_key_check") == []
+    report("RET-E2E-06", boundary="new fresh component evidence after capacity becomes available")
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory(prefix="signum-retention-e2e-") as directory:
         lab = Lab(Path(directory))
@@ -148,6 +210,12 @@ def main() -> None:
         lab = Lab(Path(directory))
         try:
             terminal_pressure(lab)
+        finally:
+            lab.kill()
+    with tempfile.TemporaryDirectory(prefix="signum-pending-retention-e2e-") as directory:
+        lab = Lab(Path(directory))
+        try:
+            pending_pressure(lab)
         finally:
             lab.kill()
     print("RETENTION_SYSTEM_E2E_RESULT=PASS", flush=True)
