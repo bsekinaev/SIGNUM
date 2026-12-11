@@ -80,6 +80,45 @@ Qualification: unit/integration cases for pending and exhausted attempts,
 recovery, invalid/missing storage; NET-E2E-06 invokes the actual CLI during
 the existing real TLS rejection scenario, with independent SMTP receipt.
 It verifies the terminal counts, unchanged admission epoch/outbox and separate
-monitoring readiness. No production changes. Candidate results are NOT_TESTED
-until exact-SHA CI completes. This does not resolve backlog retention,
+monitoring readiness. No production changes. Candidate CI #75 passed on `6545133e6e14762ac705b4cd7660a8952a3a4d54`
+(4/4 jobs, NET-E2E-06 PASS, 36 system records); merged PR #28 at
+`d7ccf127ad654b49a0ced3f0470def113b03f795`. Main CI is tracked separately. This does not resolve backlog retention,
 long Retry-After policy, external monitoring or physical/LIVE acceptance.
+
+
+## REL-005 slice 1 — offline backup and isolated restore (candidate)
+
+Linux/POSIX only: stop the service and all provider descendants first, then run
+`signum backup-db /private/state/signum.sqlite3 /private/backups/snapshot.sqlite3`.
+Both directories must be trusted; destination directory must already be owned
+by the operator and mode 0700, target and associated sidecars must not exist.
+The supported owner lock refuses concurrent runtime/administration. SQLite
+backup API captures committed content including WAL; a private 0600 staging
+file is converted to standalone DELETE journal mode, integrity and foreign
+keys and schema checked, file synced, published without overwrite via hard
+link, directory synced. Copy phase has a 30-second progress deadline; full
+integrity check and filesystem operations are not a hard wall-clock guarantee.
+Local filesystem with hard links and fsync required; Windows unsupported.
+
+Exit 0/BACKUP_VERIFIED means the snapshot passed these checks and publication
+was confirmed, not that an off-site copy exists. Exit 1: inspect the target
+before retrying (a verified file may exist if final directory sync failed).
+After abrupt process death, remove private staging remnants only after
+confirming no backup process owns them. Keep backups private: they contain
+credential digests and monitoring history. Encryption, scheduled rotation,
+off-site copies and production permissions are not implemented.
+
+Restore rehearsal: preserve the original, copy the verified snapshot to a
+fresh private state directory, run `signum init-db COPY` to establish WAL,
+and start the isolated test runtime without providers. Never run two instances
+against the same gateway in production. Before real restore, reconcile revoked
+or rotated credentials and delivery history against post-backup changes;
+old notification attempts may be ambiguous. No production restore command
+or overwrite of a live DB is provided.
+
+BACKUP-E2E-01 verifies actual owner refusal during live runtime and copies
+the real WAL after SIGKILL, compares committed outbox and outage identity.
+BACKUP-E2E-02 starts the restored copy as a real server, rejects the old
+session, preserves outage identity, and requires two fresh beats for recovery.
+Candidate CI pending. This is not a corruption/disaster recovery or live
+production acceptance; those gates remain open.
