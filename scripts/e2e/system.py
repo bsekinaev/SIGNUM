@@ -240,7 +240,30 @@ def run(lab: Lab) -> None:
     outage = lab.query("SELECT outage_id FROM reachability")[0][0]
     report("E2E-06", detection_ms=delay, boundary="real 100s watchdog and durable outage")
     gap = int(lab.query("SELECT gap_count FROM reachability")[0][0])
+    restore_dir = lab.db.parent / "restore"
+    restore_dir.mkdir(mode=0o700)
+    restored = Lab(restore_dir)
+    refusal = subprocess.run(
+        [sys.executable, "-m", "signum", "backup-db", str(lab.db), str(restored.db)],
+        env=lab.env,
+        cwd=ROOT,
+        capture_output=True,
+        timeout=30,
+    )
+    assert refusal.returncode == 1 and not restored.db.exists()
+    assert lab.request("/health/ready")[0] == 200
     lab.kill()
+    wal = Path(str(lab.db) + "-wal")
+    assert wal.is_file() and wal.stat().st_size > 32
+    assert lab.cli("backup-db", str(lab.db), str(restored.db)) == "BACKUP_VERIFIED"
+    assert restored.query("PRAGMA integrity_check") == [("ok",)]
+    assert restored.query("PRAGMA foreign_key_check") == []
+    assert restored.query("SELECT outage_id FROM reachability") == [(outage,)]
+    assert restored.query("SELECT * FROM notification_outbox") == lab.query(
+        "SELECT * FROM notification_outbox"
+    )
+    report("BACKUP-E2E-01", boundary="real owner refusal and offline copy of crash-surviving WAL")
+    old_sid = sid
     lab.launch()
     assert lab.query("SELECT outage_id FROM reachability") == [(outage,)]
     assert lab.query("SELECT gap_count FROM reachability") == [(gap + 1,)]
@@ -261,6 +284,33 @@ def run(lab: Lab) -> None:
     assert lab.query("PRAGMA integrity_check") == [("ok",)]
     assert lab.query("PRAGMA foreign_key_check") == []
     report("E2E-07", boundary="actual process kill/restart, epoch fence, same outage recovery")
+
+    lab.kill()
+    restored.token = lab.token
+    restored.start_time = lab.start_time
+    restored.cli("init-db", str(restored.db))
+    try:
+        restored.launch()
+        assert restored.active() == {"REACHABILITY_LOST"}
+        assert restored.query("SELECT outage_id FROM reachability") == [(outage,)]
+        assert restored.post(
+            "challenge",
+            {"schema_version": 1, "gateway_id": GATEWAY, "session_id": old_sid, "sequence": 7},
+            status=409,
+        )["code"] in ("SESSION_FENCED", "SESSION_EXPIRED")
+        new_sid = restored.session()
+        restored.beat(new_sid, 1, None)
+        assert restored.query("SELECT state FROM reachability") == [("RECOVERING",)]
+        time.sleep(1.2)
+        restored.beat(new_sid, 2, None)
+        assert restored.query("SELECT state FROM reachability") == [("ONLINE",)]
+        assert not restored.active()
+        assert restored.query("PRAGMA integrity_check") == [("ok",)]
+        assert restored.query("PRAGMA foreign_key_check") == []
+        assert lab.query("SELECT state FROM reachability") == [("ONLINE",)]
+        report("BACKUP-E2E-02", boundary="restored server fences old session, preserves outage")
+    finally:
+        restored.kill()
 
 
 def main() -> None:

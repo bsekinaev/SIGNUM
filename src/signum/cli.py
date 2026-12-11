@@ -9,6 +9,7 @@ from signum.api import create_app
 from signum.providers.config import configured_providers
 from signum.runtime import require_database
 from signum.settings import Settings
+from signum.storage.backup import BackupError, backup_database
 from signum.storage.delivery_diagnostics import DeliveryDiagnosticsError, delivery_snapshot
 from signum.storage.engine import database_engine, migrate
 from signum.storage.owner import DatabaseOwner
@@ -31,7 +32,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         "delivery-status", help="Read persisted delivery counts without activating the runtime"
     )
     diagnostics.add_argument("path", type=Path)
+    backup = subcommands.add_parser("backup-db", help="Create a verified offline SQLite backup")
+    backup.add_argument("source", type=Path)
+    backup.add_argument("destination", type=Path)
     args = parser.parse_args(argv)
+    if args.command == "backup-db":
+        try:
+            backup_database(args.source, args.destination)
+        except BackupError:
+            parser.exit(1, "backup unavailable; inspect destination before retrying\n")
+        print("BACKUP_VERIFIED")
+        return 0
     if args.command == "delivery-status":
         try:
             channels = delivery_snapshot(args.path)
