@@ -1,7 +1,8 @@
 """Pressure-triggered compaction of fully resolved episodes, inside the writer transaction.
 
 Never delete sample identities: v1 opaque IDs cannot be safely compacted with
-the current wire contract. Never remove active or unresolved delivery history.
+the current wire contract. Never remove active episodes, pending delivery, or in-flight attempts.
+Terminal failures in recovered episodes may be compacted with durable counters.
 """
 
 from collections.abc import Sequence
@@ -33,14 +34,18 @@ def prune_completed(conn: Connection, gateway: str, category: str, epoch: str, n
                 AND NOT EXISTS (
                     SELECT 1 FROM incident_events e JOIN notification_outbox o USING(event_id)
                     WHERE e.incident_id=i.incident_id
-                    AND o.state NOT IN ('ACCEPTED','COALESCED')
+                    AND NOT (o.state IN ('ACCEPTED','COALESCED','PERM_FAILED')
+                        OR (o.state='UNKNOWN' AND o.due_ms IS NULL))
                 )
                 AND NOT EXISTS (
                     SELECT 1 FROM incident_events e JOIN notification_outbox o USING(event_id)
                     JOIN delivery_attempts a USING(outbox_id)
                     WHERE e.incident_id=i.incident_id AND a.outcome='INFLIGHT'
                 )
-            ORDER BY i.incident_id LIMIT ?
+            ORDER BY EXISTS (
+                SELECT 1 FROM incident_events e JOIN notification_outbox o USING(event_id)
+                WHERE e.incident_id=i.incident_id AND o.state IN ('PERM_FAILED','UNKNOWN')
+            ), i.incident_id LIMIT ?
             """,
             (gateway, category, BATCH_EPISODES),
         )
@@ -48,6 +53,27 @@ def prune_completed(conn: Connection, gateway: str, category: str, epoch: str, n
         .all()
     )
     for incident in ids:
+        # Preserve evidence of terminal delivery failure before deleting any history.
+        execute(
+            conn,
+            """
+            INSERT INTO retention_delivery_totals(
+                gateway_id,category,channel,permanent_failures,terminal_unknown
+            )
+            SELECT :gateway,:category,o.channel,
+                count(CASE WHEN o.state='PERM_FAILED' THEN 1 END),
+                count(CASE WHEN o.state='UNKNOWN' THEN 1 END)
+            FROM incident_events e JOIN notification_outbox o USING(event_id)
+            WHERE e.incident_id=:id AND o.state IN ('PERM_FAILED','UNKNOWN')
+            GROUP BY o.channel
+            ON CONFLICT(gateway_id,category,channel) DO UPDATE SET
+                permanent_failures=permanent_failures+excluded.permanent_failures,
+                terminal_unknown=terminal_unknown+excluded.terminal_unknown
+            """,
+            gateway=gateway,
+            category=category,
+            id=incident,
+        )
         # Capture precisely the source rows referenced by this episode before deleting FK children.
         sources: Sequence[object] = (
             conn.exec_driver_sql(
