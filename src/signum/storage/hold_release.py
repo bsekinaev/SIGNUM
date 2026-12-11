@@ -25,11 +25,14 @@ def release_hold(engine: Engine, channel: Channel) -> None:
         )
         if hold is None:
             raise HoldReleaseError("hold release refused")
-        if row(
-            conn,
-            "SELECT outbox_id FROM notification_outbox WHERE channel=:c AND state='INFLIGHT'",
-            c=channel,
-        ) is not None:
+        if (
+            row(
+                conn,
+                "SELECT outbox_id FROM notification_outbox WHERE channel=:c AND state='INFLIGHT'",
+                c=channel,
+            )
+            is not None
+        ):
             raise HoldReleaseError("hold release refused")
         execute(
             conn,
