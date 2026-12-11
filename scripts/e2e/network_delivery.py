@@ -313,12 +313,57 @@ def long_pause(path: Path, telegram: TelegramSink, smtp: Sink, cert: Path, delay
         assert channel["permanent_failures"] == 0 and channel["pending"] == 3
         assert diagnostic["channels"]["email"]["accepted"] == 1
         assert lab.request("/health/ready")[0] == 200
+        if hold:
+            refusal = subprocess.run(
+                [
+                    sys.executable, "-m", "signum", "release-channel-hold",
+                    str(lab.db), "telegram", "--confirm-provider-cleared",
+                ],
+                env=lab.env,
+                capture_output=True,
+                timeout=15,
+            )
+            assert refusal.returncode == 1
+            assert lab.query("SELECT delay_ms FROM delivery_channel_pause") == [(None,)]
         graceful(lab)
         report(
             "NET-E2E-08" if hold else "NET-E2E-07",
             boundary="real HTTPS 429, durable channel pause, restart and independent SMTP",
             retry_after_seconds=delay,
         )
+        if hold:
+            args = ["release-channel-hold", str(lab.db), "telegram"]
+            before = lab.query("SELECT * FROM notification_outbox ORDER BY outbox_id")
+            attempts = lab.query("SELECT * FROM delivery_attempts ORDER BY attempt_id")
+            epoch = lab.query("SELECT * FROM admission_epoch")
+            refusal = subprocess.run(
+                [sys.executable, "-m", "signum", *args],
+                env=lab.env,
+                capture_output=True,
+                timeout=15,
+            )
+            assert refusal.returncode != 0
+            assert lab.query("SELECT delay_ms FROM delivery_channel_pause") == [(None,)]
+            assert lab.cli(*args, "--confirm-provider-cleared") == "CHANNEL_HOLD_RELEASED"
+            assert lab.query("SELECT * FROM notification_outbox ORDER BY outbox_id") == before
+            assert lab.query("SELECT * FROM delivery_attempts ORDER BY attempt_id") == attempts
+            assert lab.query("SELECT * FROM admission_epoch") == epoch
+            assert lab.query("SELECT channel,release_count FROM delivery_hold_release") == [
+                ("telegram", 1)
+            ]
+            telegram.long_delay = None
+            lab.launch()
+            wait_sql(
+                lab,
+                "SELECT count(*) FROM notification_outbox "
+                "WHERE channel='telegram' AND state='ACCEPTED'",
+                [(3,)],
+                timeout=40,
+            )
+            assert telegram.count == count + 4
+            assert lab.query("SELECT count(*) FROM delivery_channel_pause") == [(0,)]
+            graceful(lab)
+            report("NET-E2E-09", boundary="offline confirmed hold release and real HTTPS recovery")
     finally:
         lab.kill()
         telegram.long_delay = None
