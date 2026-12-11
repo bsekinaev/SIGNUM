@@ -188,7 +188,8 @@ def test_full_pending_component_defers_without_mutating_history(
             """)
         with pytest.raises(ProtocolError, match="^UNAVAILABLE$"), _writer(engine) as conn:
             record_component(conn, GATEWAY, "MAIN_VPN_DOWN", "OPEN", store.epoch, store._now(conn))
-        updated = next(item for item in pressure_snapshot(path) if item["category"] == "MAIN_VPN_DOWN")
+        rows = pressure_snapshot(path)
+        updated = next(item for item in rows if item["category"] == "MAIN_VPN_DOWN")
         assert updated["deferred_thresholds"] == 1
     finally:
         engine.dispose()
