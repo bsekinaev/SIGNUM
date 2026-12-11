@@ -165,9 +165,9 @@ def test_full_pending_component_defers_without_mutating_history(
             original = conn.exec_driver_sql("SELECT * FROM notification_outbox").all()
             record_component(conn, GATEWAY, "MAIN_VPN_DOWN", "OPEN", store.epoch, now)
             assert conn.exec_driver_sql("SELECT * FROM notification_outbox").all() == original
-            assert conn.exec_driver_sql(
-                "SELECT deferred_count FROM component_pressure"
-            ).all() == [(1,)]
+            assert conn.exec_driver_sql("SELECT deferred_count FROM component_pressure").all() == [
+                (1,)
+            ]
             record_component(conn, GATEWAY, "DNS_DOWN", "OPEN", store.epoch, now)
         with engine.connect() as conn:
             before = conn.exec_driver_sql("SELECT * FROM admission_epoch").all()
@@ -187,12 +187,9 @@ def test_full_pending_component_defers_without_mutating_history(
                 BEGIN SELECT RAISE(ABORT,'synthetic pressure failure'); END
             """)
         with pytest.raises(ProtocolError, match="^UNAVAILABLE$"), _writer(engine) as conn:
-            record_component(
-                conn, GATEWAY, "MAIN_VPN_DOWN", "OPEN", store.epoch, store._now(conn)
-            )
-        assert next(
-            item for item in pressure_snapshot(path) if item["category"] == "MAIN_VPN_DOWN"
-        )["deferred_thresholds"] == 1
+            record_component(conn, GATEWAY, "MAIN_VPN_DOWN", "OPEN", store.epoch, store._now(conn))
+        updated = next(item for item in pressure_snapshot(path) if item["category"] == "MAIN_VPN_DOWN")
+        assert updated["deferred_thresholds"] == 1
     finally:
         engine.dispose()
 
