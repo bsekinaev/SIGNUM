@@ -207,4 +207,49 @@ is eligible for preservation: this slice does not authorize dropping any
 pending notification or guarantee ingestion under indefinite backlog.
 Explicit pressure diagnostics and a bounded unresolved-backlog policy
 remain required before production. No VACUUM, disk shrink, or live changes.
+Exact candidate `d45ef577acc0e5145ce238e77f8fb3b54d8cbd4c`, CI #92 SUCCESS
+4/4 (43 system records, RET-E2E-03/04 PASS), merged PR #31 at
+`acb821234ed42516b28786a5bbc86bd50d71ae2a`.
+
+
+## REL-001 slice 3 — full pending component pressure isolation (candidate)
+
+If a fresh confirmed component OPEN would exceed the 2048-episode cap
+and compaction cannot free a slot, do not roll back an otherwise valid
+heartbeat. Preserve all existing history and pending intents. Instead
+increment a durable per-gateway/category deferred threshold counter in
+the same receipt transaction; no new incident or notification is fabricated.
+The caller clears its debounce streak as usual. Another three fresh failure
+samples can retry admission. Fresh recovery without a recorded OPEN does
+not fabricate a RECOVERED event. Other categories, evidence and reachability
+continue normally. This deliberately sacrifices detailed tracking of new
+component episodes during saturation to preserve transport liveness; it is
+not lossless incident recording or eventual delivery of every deferred event.
+Counters measure threshold crossings, not distinct outages. Storage errors
+still roll back the receipt; only the explicit cap branch defers.
+
+`signum pressure-status PATH` returns a local read-only JSON snapshot with
+per-gateway/category retained/open/pending episode counts, capacity units
+and limit, at_capacity (0/1) and cumulative deferred_thresholds. Reachability
+uses source event units (4096); component categories use incident units (2048).
+At capacity does not imply no compactable history, and historical deferrals
+do not assert an active failure. No epoch activation, provider I/O or public
+endpoint. Existing readiness indicates runtime progress, not absence of
+saturated component categories.
+
+RET-E2E-05 seeds the actual cap with all pending recovery intents, accepts
+six real heartbeats, verifies two counted deferrals, independent VPN
+incidents, unchanged protected outbox and CLI pressure diagnostics.
+RET-E2E-06 restarts after capacity relief in an offline synthetic fixture
+(one recovery marked accepted), admits a fresh component OPEN, checks
+compaction and persisted counters. This relief is not a real provider send;
+actual network provider settlement is covered separately in prior suites.
+Regression checks atomic rollback on counter write error, missing/corrupt
+database refusal and independent component progress.
+
+Critical reachability event cap is unchanged; complete saturation of that
+history can still fail closed and affect watchdog readiness. Production
+requires a separate reachability overflow policy and independent alerting
+on pressure, as well as operator acceptance of the deferred component
+semantics. No automatic deletion of pending work, cap increase, or deployment.
 Candidate CI pending.
