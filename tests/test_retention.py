@@ -4,8 +4,10 @@ import pytest
 from sqlalchemy import text
 
 from signum.protocol.models import ProtocolError
+from signum.storage import incidents
 from signum.storage.engine import database_engine, migrate
 from signum.storage.incidents import CATEGORY, record_component, record_reachability
+from signum.storage.pressure_diagnostics import PressureDiagnosticsError, pressure_snapshot
 from signum.storage.retention import prune_completed
 from signum.storage.store import AdmissionStore, _writer
 
@@ -144,3 +146,63 @@ def test_prune_keeps_scheduled_unknown_and_inflight(tmp_path: Path) -> None:
             assert conn.exec_driver_sql("PRAGMA foreign_key_check").all() == []
     finally:
         engine.dispose()
+
+
+def test_full_pending_component_defers_without_mutating_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(incidents, "MAX_COMPONENT_EPISODES", 1)
+    path = tmp_path / "pressure.sqlite3"
+    engine = database_engine(path)
+    try:
+        migrate(engine)
+        store = AdmissionStore.activate(engine)
+        store.provision(GATEWAY)
+        with _writer(engine) as conn:
+            now = store._now(conn)
+            record_component(conn, GATEWAY, "MAIN_VPN_DOWN", "OPEN", store.epoch, now)
+            record_component(conn, GATEWAY, "MAIN_VPN_DOWN", "RECOVERED", store.epoch, now)
+            original = conn.exec_driver_sql("SELECT * FROM notification_outbox").all()
+            record_component(conn, GATEWAY, "MAIN_VPN_DOWN", "OPEN", store.epoch, now)
+            assert conn.exec_driver_sql("SELECT * FROM notification_outbox").all() == original
+            assert conn.exec_driver_sql(
+                "SELECT deferred_count FROM component_pressure"
+            ).all() == [(1,)]
+            record_component(conn, GATEWAY, "DNS_DOWN", "OPEN", store.epoch, now)
+        with engine.connect() as conn:
+            before = conn.exec_driver_sql("SELECT * FROM admission_epoch").all()
+        status = pressure_snapshot(path)
+        main = next(item for item in status if item["category"] == "MAIN_VPN_DOWN")
+        assert main["retained_episodes"] == 1
+        assert main["pending_episodes"] == 1
+        assert main["deferred_thresholds"] == 1
+        with engine.connect() as conn:
+            assert conn.exec_driver_sql("SELECT * FROM admission_epoch").all() == before
+            assert conn.exec_driver_sql(
+                "SELECT category FROM incidents WHERE state='OPEN'"
+            ).all() == [("DNS_DOWN",)]
+        with _writer(engine) as conn:
+            conn.exec_driver_sql("""
+                CREATE TRIGGER fail_pressure BEFORE UPDATE ON component_pressure
+                BEGIN SELECT RAISE(ABORT,'synthetic pressure failure'); END
+            """)
+        with pytest.raises(ProtocolError, match="^UNAVAILABLE$"), _writer(engine) as conn:
+            record_component(
+                conn, GATEWAY, "MAIN_VPN_DOWN", "OPEN", store.epoch, store._now(conn)
+            )
+        assert next(
+            item for item in pressure_snapshot(path) if item["category"] == "MAIN_VPN_DOWN"
+        )["deferred_thresholds"] == 1
+    finally:
+        engine.dispose()
+
+
+def test_pressure_diagnostics_missing_and_corrupt(tmp_path: Path) -> None:
+    path = tmp_path / "absent.sqlite3"
+    with pytest.raises(PressureDiagnosticsError):
+        pressure_snapshot(path)
+    assert not path.exists()
+    path.write_bytes(b"not a database")
+    with pytest.raises(PressureDiagnosticsError):
+        pressure_snapshot(path)
+    assert path.read_bytes() == b"not a database"
