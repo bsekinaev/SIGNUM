@@ -340,7 +340,6 @@ class AdmissionStore:
         except SQLAlchemyError:
             raise ProtocolError("UNAVAILABLE") from None
 
-
     def coverage_gap(self) -> str | None:
         """Aggregate persisted history gaps, not transport readiness or provider receipt."""
         try:
