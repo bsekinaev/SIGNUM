@@ -120,5 +120,57 @@ BACKUP-E2E-01 verifies actual owner refusal during live runtime and copies
 the real WAL after SIGKILL, compares committed outbox and outage identity.
 BACKUP-E2E-02 starts the restored copy as a real server, rejects the old
 session, preserves outage identity, and requires two fresh beats for recovery.
-Candidate CI pending. This is not a corruption/disaster recovery or live
-production acceptance; those gates remain open.
+Exact candidate `93d4e35e01cb6f5bb4b4086c697c705d632a0165`, CI #78 SUCCESS
+4/4 (38 system records, BACKUP-E2E-01/02 PASS), merged PR #29 at
+`1e6ad1036368c493645bbd12ae432194504c1149`. This is not a corruption/disaster
+recovery or live production acceptance; those gates remain open.
+
+
+## REL-003 slice 1 — long provider rate limits (candidate)
+
+Migration 0009 preserves existing pause records and extends the channel
+pause horizon to 30 days. Explicit positive Telegram retry_after up to that
+horizon is persisted as a full channel-wide delay; the individual outbox
+delay remains capped at 24h, but cannot bypass the channel pause. New epoch
+rebases the full original pause conservatively. Other channels and monitoring
+continue independently. Existing six-attempt budget is unchanged.
+
+A provider instruction exceeding 30 days becomes RETRY with a durable manual
+hold (NULL pause deadlines); no automatic send or expiry, including after
+restart. This is intentionally conservative and avoids representing temporary
+rate limiting as a permanent provider failure on the first attempt. The
+operator must investigate and independently verify that the restriction has
+ended before release; no automatic release or direct database mutation.
+
+Local delivery-status includes manual_hold (0/1) and recorded_pause_delay_ms
+(original persisted interval, not remaining time or proof that a finite
+pause is currently active). Polling/readiness indicates loop progress, not
+provider availability. Actual user receipt remains a separate gate.
+
+NET-E2E-07/08 use real loopback TLS HTTP 429 with 86401 and 2592001 seconds,
+verify independent SMTP acceptance, persisted pause/hold across real process
+restart, additional heartbeat and no further Telegram send while paused.
+Clock-driven regression verifies no early retry and release at the finite
+boundary. Candidate CI pending; no claim of waiting 30 real days or external
+provider behavior. No production changes.
+
+
+### Explicit offline hold release
+
+After independently verifying that the provider restriction has ended, stop
+the runtime and all provider descendants, then run:
+
+```sh
+signum release-channel-hold /private/state/signum.sqlite3 telegram --confirm-provider-cleared
+```
+
+This command refuses an active owner, missing confirmation, absent hold,
+finite pause, or in-flight attempt. It removes only the indefinite hold in
+one transaction with a bounded per-channel audit summary (release count, last
+UTC timestamp and hold epoch). No reset of attempts, outbox deadlines or
+admission epoch, no provider I/O. UTC is informational, not a deadline.
+A second invocation without a new hold fails. Normal retry and epoch rebasing
+still apply after restart. Confirmation is an operator assertion, not automated
+verification of the provider. NET-E2E-09 checks live owner refusal, absent
+confirmation, unchanged persisted history and actual TLS sends after release.
+No production deployment or real provider clearance asserted.

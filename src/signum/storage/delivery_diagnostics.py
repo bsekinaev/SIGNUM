@@ -12,6 +12,8 @@ FIELDS = (
     "accepted",
     "coalesced",
     "open_incident_terminal_failures",
+    "manual_hold",
+    "recorded_pause_delay_ms",
 )
 
 
@@ -29,7 +31,7 @@ def delivery_snapshot(path: Path) -> dict[str, dict[str, int]]:
             conn.execute("PRAGMA query_only=ON")
             conn.execute("BEGIN")
             revisions = conn.execute("SELECT version_num FROM alembic_version").fetchall()
-            if revisions != [("0008_vpn_correlation",)]:
+            if revisions != [("0009_channel_pause",)]:
                 raise DeliveryDiagnosticsError("delivery diagnostics unavailable")
             rows = conn.execute(
                 """
@@ -52,7 +54,16 @@ def delivery_snapshot(path: Path) -> dict[str, dict[str, int]]:
             for channel, *values in rows:
                 if channel not in channels or any(type(v) is not int or v < 0 for v in values):
                     raise DeliveryDiagnosticsError("delivery diagnostics unavailable")
-                channels[channel] = dict(zip(FIELDS, values, strict=True))
+                channels[channel].update(zip(FIELDS[:-2], values, strict=True))
+            for channel, delay in conn.execute(
+                "SELECT channel,delay_ms FROM delivery_channel_pause"
+            ):
+                if channel not in channels or (
+                    delay is not None and (type(delay) is not int or delay <= 0)
+                ):
+                    raise DeliveryDiagnosticsError("delivery diagnostics unavailable")
+                channels[channel]["manual_hold"] = int(delay is None)
+                channels[channel]["recorded_pause_delay_ms"] = delay if delay is not None else 0
             return channels
     except (OSError, sqlite3.Error):
         raise DeliveryDiagnosticsError("delivery diagnostics unavailable") from None

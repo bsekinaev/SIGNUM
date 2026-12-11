@@ -49,6 +49,7 @@ class TelegramSink(ThreadingHTTPServer):
         self.received: Queue[tuple[float, str]] = Queue()
         self.requests: Queue[tuple[float, str]] = Queue()
         self.count = 0
+        self.long_delay: int | None = None
         super().__init__(("127.0.0.1", 0), Handler)
         self.socket = context.wrap_socket(self.socket, server_side=True)
 
@@ -73,7 +74,10 @@ class Handler(BaseHTTPRequestHandler):
         server = self.server
         server.count += 1
         server.requests.put((now, message))
-        if server.count == 1:
+        if server.long_delay is not None:
+            status = 429
+            response = {"ok": False, "parameters": {"retry_after": server.long_delay}}
+        elif server.count == 1:
             status = 429
             response = {"ok": False, "parameters": {"retry_after": 18}}
         else:
@@ -266,6 +270,110 @@ def reject_tls(path: Path, telegram: TelegramSink, smtp: Sink, cert: Path) -> No
         lab.kill()
 
 
+def long_pause(path: Path, telegram: TelegramSink, smtp: Sink, cert: Path, delay: int) -> None:
+    telegram.long_delay = delay
+    count = telegram.count
+    hold = delay > 2_592_000
+    recorded = None if hold else delay * 1000
+    lab = start_lab(path, telegram, smtp, cert, False)
+    try:
+        incident(lab)
+        assert smtp.received.get(timeout=15)
+        wait_sql(
+            lab,
+            "SELECT delay_ms FROM delivery_channel_pause WHERE channel='telegram'",
+            [(recorded,)],
+        )
+        wait_sql(
+            lab,
+            "SELECT state FROM notification_outbox WHERE channel='email'",
+            [("ACCEPTED",)],
+        )
+        assert telegram.count == count + 1
+        assert lab.query(
+            "SELECT count(*) FROM delivery_attempts a JOIN notification_outbox o USING(outbox_id) "
+            "WHERE o.channel='telegram' AND a.outcome='RETRY'"
+        ) == [(1,)]
+        old_epoch = lab.query("SELECT epoch FROM delivery_channel_pause")
+        graceful(lab)
+        lab.launch()
+        deadline = time.monotonic() + 10
+        while lab.query("SELECT epoch FROM delivery_channel_pause") == old_epoch:
+            assert time.monotonic() < deadline
+            time.sleep(0.25)
+        sid = lab.session()
+        lab.beat(sid, 1, None)
+        time.sleep(3)
+        assert telegram.count == count + 1 and telegram.received.empty()
+        assert lab.query("SELECT delay_ms FROM delivery_channel_pause") == [(recorded,)]
+        diagnostic = json.loads(lab.cli("delivery-status", str(lab.db)))
+        channel = diagnostic["channels"]["telegram"]
+        assert channel["manual_hold"] == int(hold)
+        assert channel["recorded_pause_delay_ms"] == (recorded or 0)
+        assert channel["permanent_failures"] == 0 and channel["pending"] == 3
+        assert diagnostic["channels"]["email"]["accepted"] == 1
+        assert lab.request("/health/ready")[0] == 200
+        if hold:
+            refusal = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "signum",
+                    "release-channel-hold",
+                    str(lab.db),
+                    "telegram",
+                    "--confirm-provider-cleared",
+                ],
+                env=lab.env,
+                capture_output=True,
+                timeout=15,
+            )
+            assert refusal.returncode == 1
+            assert lab.query("SELECT delay_ms FROM delivery_channel_pause") == [(None,)]
+        graceful(lab)
+        report(
+            "NET-E2E-08" if hold else "NET-E2E-07",
+            boundary="real HTTPS 429, durable channel pause, restart and independent SMTP",
+            retry_after_seconds=delay,
+        )
+        if hold:
+            args = ["release-channel-hold", str(lab.db), "telegram"]
+            before = lab.query("SELECT * FROM notification_outbox ORDER BY outbox_id")
+            attempts = lab.query("SELECT * FROM delivery_attempts ORDER BY attempt_id")
+            epoch = lab.query("SELECT * FROM admission_epoch")
+            refusal = subprocess.run(
+                [sys.executable, "-m", "signum", *args],
+                env=lab.env,
+                capture_output=True,
+                timeout=15,
+            )
+            assert refusal.returncode != 0
+            assert lab.query("SELECT delay_ms FROM delivery_channel_pause") == [(None,)]
+            assert lab.cli(*args, "--confirm-provider-cleared") == "CHANNEL_HOLD_RELEASED"
+            assert lab.query("SELECT * FROM notification_outbox ORDER BY outbox_id") == before
+            assert lab.query("SELECT * FROM delivery_attempts ORDER BY attempt_id") == attempts
+            assert lab.query("SELECT * FROM admission_epoch") == epoch
+            assert lab.query("SELECT channel,release_count FROM delivery_hold_release") == [
+                ("telegram", 1)
+            ]
+            telegram.long_delay = None
+            lab.launch()
+            wait_sql(
+                lab,
+                "SELECT count(*) FROM notification_outbox "
+                "WHERE channel='telegram' AND state='ACCEPTED'",
+                [(3,)],
+                timeout=40,
+            )
+            assert telegram.count == count + 4
+            assert lab.query("SELECT count(*) FROM delivery_channel_pause") == [(0,)]
+            graceful(lab)
+            report("NET-E2E-09", boundary="offline confirmed hold release and real HTTPS recovery")
+    finally:
+        lab.kill()
+        telegram.long_delay = None
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory(prefix="signum-network-e2e-") as directory:
         path = Path(directory)
@@ -304,6 +412,8 @@ def main() -> None:
             try:
                 mixed(path / "mixed", telegram, smtp, cert)
                 reject_tls(path / "reject", telegram, smtp, cert)
+                long_pause(path / "long", telegram, smtp, cert, 86_401)
+                long_pause(path / "hold", telegram, smtp, cert, 2_592_001)
             finally:
                 telegram.shutdown()
                 smtp.shutdown()

@@ -33,8 +33,8 @@ def _retry_after(payload: dict[str, object]) -> Result:
         value = parameters.get("retry_after")
         if type(value) is int and value > 0:
             if value * 1000 > MAX_RETRY_AFTER_MS:
-                # Do not retry sooner than an explicit provider instruction.
-                return Result("PERM_FAILED")
+                # Beyond the bounded horizon, stop this channel rather than send early.
+                return Result("RETRY", hold=True)
             return Result("RETRY", value * 1000)
     return Result("RETRY", 60_000)
 
