@@ -316,8 +316,13 @@ def long_pause(path: Path, telegram: TelegramSink, smtp: Sink, cert: Path, delay
         if hold:
             refusal = subprocess.run(
                 [
-                    sys.executable, "-m", "signum", "release-channel-hold",
-                    str(lab.db), "telegram", "--confirm-provider-cleared",
+                    sys.executable,
+                    "-m",
+                    "signum",
+                    "release-channel-hold",
+                    str(lab.db),
+                    "telegram",
+                    "--confirm-provider-cleared",
                 ],
                 env=lab.env,
                 capture_output=True,
