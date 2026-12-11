@@ -151,8 +151,10 @@ NET-E2E-07/08 use real loopback TLS HTTP 429 with 86401 and 2592001 seconds,
 verify independent SMTP acceptance, persisted pause/hold across real process
 restart, additional heartbeat and no further Telegram send while paused.
 Clock-driven regression verifies no early retry and release at the finite
-boundary. Candidate CI pending; no claim of waiting 30 real days or external
-provider behavior. No production changes.
+boundary. Exact final candidate `6fa294d86ead136c8506536c9f8242fcd2ddf31b`,
+CI #89 SUCCESS 4/4 (41 system records, NET-E2E-07/08/09 PASS), merged PR #30
+at `61a392390f67072168ce10cd69a20efdad7dcf78`. No claim of waiting 30 real days
+or external provider behavior. No production changes.
 
 
 ### Explicit offline hold release
@@ -174,3 +176,35 @@ still apply after restart. Confirmation is an operator assertion, not automated
 verification of the provider. NET-E2E-09 checks live owner refusal, absent
 confirmation, unchanged persisted history and actual TLS sends after release.
 No production deployment or real provider clearance asserted.
+
+
+## REL-001 slice 2 — terminal failure retention under pressure (candidate)
+
+Migration 0010 adds bounded per-gateway/category/channel counters for
+compacted permanent failures and terminal UNKNOWN outbox intents. Pressure
+compaction of recovered two-event episodes prefers accepted/coalesced
+history; the remainder of the 16-episode batch may contain terminal failures
+if there is insufficient fully delivered/coalesced history. Only recovered
+episodes with every intent terminal are eligible. No active incident, current
+reachability outage, queued/retry/scheduled UNKNOWN or in-flight attempt is
+removed. Counter update, child/source deletion, existing episode totals and
+the triggering transition are part of the same writer transaction.
+
+`delivery-status` exposes separate compacted_permanent_failures and
+compacted_terminal_unknown counts; existing counters describe retained
+outbox only. These are counts of terminal intents, not a per-event audit,
+recipient receipt, or counts of individual attempts. Exact episode/attempt
+history is intentionally removed for compacted episodes; a verified offline
+backup is the means to preserve historical detail before maintenance.
+No retroactive fabrication of counts for prior prunes.
+
+RET-E2E-03/04 preload the actual 2048-episode cap, include terminal failures
+and preserved pending/scheduled UNKNOWN, admit fresh real TCP heartbeats,
+verify atomic counts, no FK damage, local CLI diagnostics and restart.
+Regressions cover active/queued/in-flight preservation and rollback.
+Existing hard cap remains fail-closed if only pending or active history
+is eligible for preservation: this slice does not authorize dropping any
+pending notification or guarantee ingestion under indefinite backlog.
+Explicit pressure diagnostics and a bounded unresolved-backlog policy
+remain required before production. No VACUUM, disk shrink, or live changes.
+Candidate CI pending.
