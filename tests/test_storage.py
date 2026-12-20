@@ -390,7 +390,7 @@ def test_upgrade_existing_registry(tmp_path: Path) -> None:
         engine.dispose()
 
 
-def test_event_capacity_does_not_erase_open_outage(
+def test_deferred_recovery_write_failure_does_not_erase_open_outage(
     db: tuple[Engine, AdmissionStore, Clock], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     engine, store, clock = db
@@ -404,12 +404,33 @@ def test_event_capacity_does_not_erase_open_outage(
     clock.now += 30_000
     body = beat(store, token, sid, 2)
     previous_seen = store.last_seen(GATEWAY)
+    # A full history is not a write failure: the 0012 contract defers detail.
+    # Fail the actual durable accounting write to exercise the rollback guarantee.
+    with engine.begin() as conn:
+        conn.exec_driver_sql("""
+            CREATE TRIGGER reject_missed_detail BEFORE UPDATE OF unrecorded_recoveries
+            ON reachability_pressure BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END
+        """)
     with pytest.raises(ProtocolError, match="^UNAVAILABLE$"):
         store.ingest(token, body)
     assert view(store).state == "RECOVERING" and view(store).outage_id == outage
     assert store.last_seen(GATEWAY) == previous_seen
+    counters = (
+        "SELECT deferred_opens,promoted_opens,unrecorded_recoveries,outage_id "
+        "FROM reachability_pressure"
+    )
+    with engine.begin() as conn:
+        assert outage is not None
+        assert conn.exec_driver_sql(counters).one() == (1, 0, 0, outage)
+        conn.exec_driver_sql("DROP TRIGGER reject_missed_detail")
+    assert store.ingest(token, body).status == "ACCEPTED"
+    assert store.last_seen(GATEWAY) == clock.now and view(store).state == "ONLINE"
+    assert store.ingest(token, body).status == "DUPLICATE"
+    assert store.coverage_gap() == "reachability_history_gap"
     with engine.connect() as conn:
-        assert conn.execute(text("SELECT count(*) FROM reachability_events")).scalar_one() == 1
+        assert conn.exec_driver_sql(counters).one() == (1, 0, 1, None)
+        assert conn.exec_driver_sql("SELECT count(*) FROM reachability_events").scalar_one() == 0
+        assert conn.exec_driver_sql("SELECT count(*) FROM notification_outbox").scalar_one() == 0
 
 
 def test_explicit_unknown_and_unverified_lan(db: tuple[Engine, AdmissionStore, Clock]) -> None:
