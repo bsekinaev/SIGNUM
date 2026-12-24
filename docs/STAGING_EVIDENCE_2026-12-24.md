@@ -103,3 +103,27 @@ This can demonstrate A12 if receipt independently verified; A08 and A13
 remain separate approvals/evidence. Any later public HTTPS ingestion,
 direct-WAN CUDY sender or independent external observer is a distinct change
 with its own review, owner permission, fault qualification and rollback.
+
+## Separate recipient-path observations (2026-12-24, NOT A12)
+
+- A read-only VPS connection to the public Gmail implicit-TLS SMTP endpoint
+  on port 465 negotiated TLS 1.3 and received the SMTP 220 greeting. This is
+  transport reachability only: no SMTP authentication, sender/recipient,
+  DATA transaction or SIGNUM provider send was tested.
+- At 13:41:47 UTC (16:41:47 MSK), the owner selected a proposed single Gmail
+  test, but canceled app-password setup around 13:43 UTC. No SIGNUM provider
+  credential or egress activation was authorized afterward; keep the provider
+  unconfigured and do not infer consent for future sends from that selection.
+- At 13:43:47 UTC the owner separately approved one ordinary Gmail connector
+  self-test. The connected service reported SENT and INBOX, and the owner
+  confirmed receipt at 13:44:55 UTC (16:44:55 MSK) after instructions to use
+  the phone with Wi-Fi and VPN off and cellular data on. The connector did
+  not independently observe the phone's network settings. This is evidence
+  of the recipient's ability to see an ordinary test message, not a SIGNUM
+  alert or independent end-to-end route qualification.
+
+These observations are separate from the networkless staging canary. There
+was no external SIGNUM delivery attempt or actual provider configuration;
+no SIGNUM episode identity was correlated. **A12 remains NOT VERIFIED**;
+A08/A13 and full A17 remain unchanged. No account/recipient identities,
+credentials or raw transport logs are retained in this receipt.
