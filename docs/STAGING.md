@@ -1,0 +1,220 @@
+# Networkless container qualification (staging only)
+
+**Status: NOT VERIFIED on Docker/VPS.** This package is a manual, local-only
+candidate for SNT-000A/A17, not a production deployment. The existing production
+ingestion guard remains in effect; the CLI starts only 127.0.0.1:8000 inside the
+container. The container has no external network, no published port, no provider
+configuration or secrets, no restart policy, and no CUDY/site dependency.
+Do not connect it to the shared site proxy, firewall, DNS, production DB, actual
+gateway or recipient. Local staging cannot demonstrate A08/A12/A13/A17 LIVE.
+
+## Gate 0 — before running anything on a real VPS
+
+Obtain explicit owner approval for the particular machine and a **read-only**
+SNT-000A inventory. Review supported Docker Engine/Compose versions, Linux
+architecture, image provenance and available CPU, RAM, disk/inodes, existing
+published services and baseline website reachability, backup policy and Docker
+networking. Stop on uncertainty/low headroom. No package install, firewall,
+proxy, DNS, certificate or site changes. Docker must already be available; don't
+install it on the production VPS as part of this test. Docker's initial setup
+can affect host networking. Do not copy real credentials, DBs or private
+runtime configuration into the staging context.
+
+First qualify the candidate on an isolated Linux Docker host (CI/LAB). Repeat on
+a VPS only with a separate affirmative decision, after a baseline and rollback
+review. Record UTC, exact SHA, Docker/Compose versions, architecture, digest
+pins, image ID, results classified CI/LAB/LIVE; sanitize records.
+
+## Exact hosted candidate build inputs
+
+For Linux/amd64, the official public registry manifest index bodies fetched on
+2026-12-24 had verified SHA-256 values, and the Linux/amd64 child descriptors
+below were selected. The hosted CI job uses these exact child digests; only
+build-time dependency downloads and public image pulls may use networking.
+At runtime `network_mode: none` and no host port are mandatory. No registry
+publish, artifact with credentials, provider sends or VPS action is part of CI.
+
+- `python:3.13.18-slim-bookworm@sha256:2250ab58be81eeb3fc8bf1aed26c0cf3f3067a82646d2d769e032613e7432d7f`
+- `ghcr.io/astral-sh/uv:0.10.0@sha256:be9de3400e4a2046a9de5b065d2128284bf848ff857326bfc4dd372fc2c22639`
+
+The manifest digest pins establish image identity, not security attestation.
+The staged container smoke is intentionally a separate job on a GitHub-hosted
+runner, not a workflow deployment; record its exact-SHA result before proposing
+a VPS repetition. The owner still must approve VPS use.
+
+## Gate 1 — clean source, immutable inputs
+
+Select the **approved exact candidate commit**, not a moving branch/tag.
+The commands below are Bash on the approved isolated Linux Docker machine.
+The three environment values must be supplied by the operator; no defaults or
+real credential values are accepted. Inspect official *python* patch-version
+3.13 slim-bookworm and *ghcr.io/astral-sh/uv:0.10.0* manifest digests for the
+target architecture using the official registry, e.g.
+`docker buildx imagetools inspect <official image:tag>` (network access only
+with approval). Record the real immutable digest; the input checker validates
+syntax/allowlisted name, **not registry identity or image trust**. Do not guess
+digest strings; choose platform/patch supported by the lock file and verify
+the actual running Python/uv versions. An approved build may download locked
+dependency artifacts; no application traffic is permitted.
+
+```bash
+set -euo pipefail
+# Set SIGNUM_STAGING_SOURCE to the full 40-hex reviewed commit.
+# Set SIGNUM_STAGING_PYTHON_IMAGE to python:3.13.<patch>-slim-bookworm@sha256:<digest>
+# Set SIGNUM_STAGING_UV_IMAGE to ghcr.io/astral-sh/uv:0.10.0@sha256:<digest>
+export SIGNUM_STAGING_SOURCE SIGNUM_STAGING_PYTHON_IMAGE SIGNUM_STAGING_UV_IMAGE
+test "$(git rev-parse --verify "${SIGNUM_STAGING_SOURCE}^{commit}")" = "$SIGNUM_STAGING_SOURCE"
+git show --no-patch --format='%H %T' "$SIGNUM_STAGING_SOURCE"
+STAGE=$(mktemp -d)
+git archive "$SIGNUM_STAGING_SOURCE" | tar -xf - -C "$STAGE"
+cd "$STAGE"
+python3 deploy/staging/check_inputs.py
+# Archive checkout prevents untracked or ignored local secrets in context.
+PROJECT="signum-stage-$(date -u +%Y%m%d%H%M%S)-$$"
+dc() { docker compose --project-name "$PROJECT" --file deploy/staging/compose.json --profile manual "$@"; }
+# Refuse any existing project objects rather than reuse their storage.
+test -z "$(docker ps -aq --filter "label=com.docker.compose.project=$PROJECT")"
+test -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$PROJECT")"
+test -z "$(docker network ls -q --filter "label=com.docker.compose.project=$PROJECT")"
+dc config --quiet
+dc build --pull
+IMAGE="signum-local-staging:$SIGNUM_STAGING_SOURCE"
+test "$(docker image inspect "$IMAGE" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')" = "$SIGNUM_STAGING_SOURCE"
+docker image inspect "$IMAGE" --format '{{.Id}}'
+```
+
+The version/lock checks run during build using the exact pinned uv CLI.
+The application runs directly from the archived source through `python -m
+signum` with locked dependencies, avoiding an unpinned project build backend.
+Record the image ID. Do not run `compose up --build` or change the image in-place
+during a canary. Do not use global Docker prune or stop unrelated services.
+On production-connected hosts even the isolated build needs approval, resource
+budget and existing website baseline; prefer transferring a qualified image
+from the isolated build machine and verifying its identity before use.
+
+## Gate 2 — one-shot opt-in canary, isolated only
+
+Use the **same shell/project** from Gate 1. Create a fresh DB only inside the
+new project's named volume. Before initializing, verify the mounted directory
+is writable by the non-root service, with no imported database. Never mount a
+host directory. A failed initialization is a STOP, not a reason to run as root
+or chmod shared storage. Volume capacity is not capped; keep this a short
+manual canary with monitored disk and explicit stop, not an unattended soak.
+Memory 256 MiB, 0.5 CPU, 64 PIDs and 20 MiB approximate rotated log budget are
+initial LAB limits, not VPS capacity evidence.
+
+```bash
+# Explicit prebuilt image, no pull or --build, no service dependencies.
+dc run --rm -T --no-deps --pull never --entrypoint python signum -c \
+  'import os,pathlib; p=pathlib.Path("/data"); assert os.getuid()==10001 and os.access(p,os.W_OK) and not list(p.iterdir())'
+dc run --rm -T --no-deps --pull never signum init-db /data/staging.sqlite3
+dc up -d --no-build --pull never --wait --wait-timeout 60 signum
+CID=$(dc ps -q signum)
+test -n "$CID"
+test "$(docker inspect "$CID" --format '{{.HostConfig.NetworkMode}}')" = none
+test "$(docker inspect "$CID" --format '{{.Config.User}}')" = 10001:10001
+test "$(docker inspect "$CID" --format '{{.HostConfig.ReadonlyRootfs}}')" = true
+test "$(docker inspect "$CID" --format '{{.Image}}')" = "$(docker image inspect "$IMAGE" --format '{{.Id}}')"
+test -z "$(docker port "$CID")"
+dc exec -T signum python -c \
+  'import json,urllib.request; base="http://127.0.0.1:8000"; assert json.load(urllib.request.urlopen(base+"/health/live", timeout=2))=={"status":"ok","scope":"api_process"}; assert json.load(urllib.request.urlopen(base+"/health/ready",timeout=2))=={"status":"ready","reason":"local_ingestion_only"}; print("STAGING_HTTP_OK")'
+```
+
+Only loopback health readiness and isolation are tested here. A fresh canary
+has no provisioned gateway and sends no message. It does not imply historical
+coverage, real WAN, provider acceptance, inbox delivery, external monitoring
+or production readiness. Detailed LAN/TLS and synthetic incident E2E remain
+separate. Record results. Compare required site baseline without changing it if
+the owner separately approves VPS repetition.
+
+## Gate 3 — stop, evidence and rollback
+
+```bash
+dc stop --timeout 30 signum
+test "$(docker inspect "$CID" --format '{{.State.Running}}')" = false
+EXIT=$(docker inspect "$CID" --format '{{.State.ExitCode}}')
+# Uvicorn may re-raise SIGTERM even after completing shutdown.
+test "$EXIT" = 0 || test "$EXIT" = 143
+dc logs --tail 30 signum | grep -F 'Application shutdown complete.'
+# Verified offline backup acquires the same DB owner lock, and checks SQLite integrity.
+dc run --rm -T --no-deps --pull never signum backup-db /data/staging.sqlite3 /data/staging-backup.sqlite3
+dc run --rm -T --no-deps --pull never signum pressure-status /data/staging.sqlite3
+dc down --timeout 30
+```
+
+Record whether an orderly SIGTERM completed within the grace period; a SIGKILL/forced exit, missing graceful shutdown log, failed offline backup
+or unconfirmed process stop is a failed canary. The named staging volume
+is intentionally retained. Delete only the newly created and explicitly
+verified test resource after evidence retention is approved, never shared
+storage; no automatic deletion, global prune, or real DB restoration. If
+commands fail, stop only this project's service, keep logs/state privately,
+verify it is stopped and existing services remain unchanged. Do not touch the
+site host's proxy or certificates. Staging rollback is the removal of its
+service and networkless container; no version/data-plane change. An
+actual deployment would also require an independently reviewed restore plan.
+
+After isolated qualification, obtain separate approval for any externally
+reachable HTTPS endpoint, scoped direct CUDY heartbeat path, egress provider
+setup and a real recipient. A synthetic source can be paused/resumed in a
+separate approved external-delivery environment; compare event ID, detection,
+provider acceptance and actual receipt on the owner's mobile connection
+(Wi-Fi off, mobile data on, VPN off). Do not disconnect the household's WAN.
+The no-egress package deliberately cannot conduct that test. See
+[ACCEPTANCE](ACCEPTANCE.md), [PREFLIGHT](PREFLIGHT.md), and
+[HG-105](https://github.com/bsekinaev/cudy-home-gateway/issues/52).
+
+## Optional transfer of the CI-qualified image (no VPS build)
+
+The separate hosted smoke job exports only its successfully tested
+`signum-local-staging:<exact SHA>` image, using `docker image save | gzip -n`.
+The gzip archive is split into **four separate** artifacts of no more than
+24 MiB raw bytes each, with a fifth small manifest artifact (three-day
+retention). This is compatible with a 32 MiB connector materialization cap.
+The job verifies each part and byte-for-byte reconstruction before upload.
+If the archive ever requires a different number of parts, the job fails
+closed and the upload plan must be reviewed. No redundant monolithic artifact
+is uploaded. Only the image is saved: NOT its container, SQLite volume, host
+state or runtime credentials. No registry publish.
+
+Require the entire exact CI run's success, not just artifact availability.
+Download the four separately named ZIPs and manifest of the SAME full source
+SHA from the same run using authorized GitHub Actions access. Verify each ZIP
+against its independently recorded GitHub artifact digest when available.
+Extract only the expected files into a dedicated new local staging directory
+(`part-00` through `part-03`, `SHA256SUMS`, `PARTS.sha256`, `IMAGE.json`).
+Reject unexpected paths, duplicates, truncated or mixed-run artifacts. Compare
+the manifest with the independently recorded exact CI job result. Reconstruct
+and verify locally before transfer; no parts or ZIPs need be copied to the
+VPS, only the checked gzip and full checksum/metadata. On a suitable approved
+local Linux machine:
+```bash
+sha256sum -c PARTS.sha256
+cat part-00 part-01 part-02 part-03 > signum-staging-image.tar.gz
+sha256sum -c SHA256SUMS
+gzip -t signum-staging-image.tar.gz
+python3 -m json.tool IMAGE.json
+```
+Compare part/checksum data, archive SHA/size, exact source_sha, image_id,
+image_ref, linux/amd64 and two base-image digests with the successful CI log.
+Verify gzip hash and size again after copying to the approved VPS. Treat
+expired/mismatched or incomplete artifacts as STOP.
+
+Instead of the build portion of Gate 1 on the VPS, with approved owner scope,
+from a dedicated staging directory holding the verified gzip/metadata:
+```bash
+sha256sum -c SHA256SUMS
+gzip -t signum-staging-image.tar.gz
+python3 -m json.tool IMAGE.json
+# Before load, check disk headroom and that the exact tag is not already in use.
+docker image load -i signum-staging-image.tar.gz
+# Inspect the loaded tag; .Id and the revision label must exactly match
+# the approved CI evidence (not only the adjacent archive metadata).
+docker image inspect "signum-local-staging:$SIGNUM_STAGING_SOURCE" \
+  --format '{{.Id}} {{.Os}}/{{.Architecture}} {{ index .Config.Labels "org.opencontainers.image.revision" }}'
+```
+Use Gate 1's clean exact source archive, input validation, fresh unique project
+and `dc config --quiet`; do not run the build again. Then follow Gates 2–3 using
+`--pull never`. Loading the image changes the local Docker image store and
+consumes disk/CPU briefly; it requires scope-specific permission and a new site
+baseline. No site/proxy/route/credential changes. Keep expiry and artifact
+retention in mind; do not broaden access to recover an expired artifact.

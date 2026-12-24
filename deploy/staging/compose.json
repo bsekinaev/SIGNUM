@@ -1,0 +1,52 @@
+{
+  "services": {
+    "signum": {
+      "profiles": ["manual"],
+      "image": "signum-local-staging:${SIGNUM_STAGING_SOURCE:?required source SHA}",
+      "pull_policy": "never",
+      "build": {
+        "context": "../..",
+        "dockerfile": "deploy/staging/Dockerfile",
+        "args": {
+          "PYTHON_IMAGE": "${SIGNUM_STAGING_PYTHON_IMAGE:?required digest pin}",
+          "UV_IMAGE": "${SIGNUM_STAGING_UV_IMAGE:?required digest pin}",
+          "SOURCE_SHA": "${SIGNUM_STAGING_SOURCE:?required source SHA}"
+        }
+      },
+      "command": ["serve"],
+      "network_mode": "none",
+      "restart": "no",
+      "init": true,
+      "user": "10001:10001",
+      "read_only": true,
+      "cap_drop": ["ALL"],
+      "security_opt": ["no-new-privileges:true"],
+      "environment": {
+        "SIGNUM_ENVIRONMENT": "test",
+        "SIGNUM_ENABLE_LOCAL_INGEST": "true",
+        "SIGNUM_DATABASE_PATH": "/data/staging.sqlite3"
+      },
+      "volumes": ["staging-data:/data"],
+      "tmpfs": ["/tmp:size=16m,mode=1777"],
+      "cpus": 0.5,
+      "mem_limit": "256m",
+      "memswap_limit": "256m",
+      "pids_limit": 64,
+      "stop_grace_period": "30s",
+      "logging": {
+        "driver": "local",
+        "options": {"max-size": "10m", "max-file": "2"}
+      },
+      "healthcheck": {
+        "test": ["CMD", "python", "-c", "import json,urllib.request; d=json.load(urllib.request.urlopen('http://127.0.0.1:8000/health/ready',timeout=2)); assert d == {'status':'ready','reason':'local_ingestion_only'}"],
+        "interval": "10s",
+        "timeout": "4s",
+        "retries": 3,
+        "start_period": "20s"
+      }
+    }
+  },
+  "volumes": {
+    "staging-data": {}
+  }
+}

@@ -130,3 +130,63 @@ jobs:
 
       - name: Execute correlated notification receipt qualification
         run: uv run --locked python scripts/e2e/correlation.py
+
+  staging-container:
+    name: Networkless staging container (synthetic)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SIGNUM_STAGING_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+      # Exact Linux/amd64 manifests from the official registries, 2026-12-24.
+      SIGNUM_STAGING_PYTHON_IMAGE: python:3.13.18-slim-bookworm@sha256:2250ab58be81eeb3fc8bf1aed26c0cf3f3067a82646d2d769e032613e7432d7f
+      SIGNUM_STAGING_UV_IMAGE: ghcr.io/astral-sh/uv:0.10.0@sha256:be9de3400e4a2046a9de5b065d2128284bf848ff857326bfc4dd372fc2c22639
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Validate, build and qualify isolated staging
+        run: bash scripts/e2e/staging_container.sh
+      - name: Upload qualified image part 00
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signum-staging-part-00-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ${{ runner.temp }}/signum-staging-artifact/part-00
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload qualified image part 01
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signum-staging-part-01-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ${{ runner.temp }}/signum-staging-artifact/part-01
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload qualified image part 02
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signum-staging-part-02-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ${{ runner.temp }}/signum-staging-artifact/part-02
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload qualified image part 03
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signum-staging-part-03-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ${{ runner.temp }}/signum-staging-artifact/part-03
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload exact qualified image manifest
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signum-staging-manifest-${{ github.event.pull_request.head.sha || github.sha }}
+          path: |
+            ${{ runner.temp }}/signum-staging-artifact/SHA256SUMS
+            ${{ runner.temp }}/signum-staging-artifact/PARTS.sha256
+            ${{ runner.temp }}/signum-staging-artifact/IMAGE.json
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
