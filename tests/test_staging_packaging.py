@@ -132,3 +132,15 @@ def test_hosted_ci_boundary_cannot_be_a_vps_deployment() -> None:
     assert "bash scripts/e2e/staging_container.sh" in workflow
     assert "RUNNER_ENVIRONMENT" in script.read_text(encoding="utf-8")
     assert "github-hosted" in script.read_text(encoding="utf-8")
+
+
+def test_ephemeral_artifact_contains_only_the_qualified_image() -> None:
+    script = (ROOT / "scripts" / "e2e" / "staging_container.sh").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert 'docker image save "$image" | gzip -n' in script
+    assert script.index("STAGING_CONTAINER_OK") < script.index("docker image save")
+    assert "sha256sum signum-staging-image.tar.gz > SHA256SUMS" in script
+    assert "docker image push" not in script
+    assert "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02" in workflow
+    assert "retention-days: 3" in workflow
+    assert "signum-staging-artifact/IMAGE.json" in workflow

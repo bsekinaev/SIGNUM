@@ -147,3 +147,14 @@ jobs:
           persist-credentials: false
       - name: Validate, build and qualify isolated staging
         run: bash scripts/e2e/staging_container.sh
+      - name: Save exact qualified no-egress image for manual transfer
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signum-staging-image-${{ github.event.pull_request.head.sha || github.sha }}
+          path: |
+            ${{ runner.temp }}/signum-staging-artifact/signum-staging-image.tar.gz
+            ${{ runner.temp }}/signum-staging-artifact/SHA256SUMS
+            ${{ runner.temp }}/signum-staging-artifact/IMAGE.json
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error

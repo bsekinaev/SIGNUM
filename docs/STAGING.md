@@ -162,3 +162,40 @@ provider acceptance and actual receipt on the owner's mobile connection
 The no-egress package deliberately cannot conduct that test. See
 [ACCEPTANCE](ACCEPTANCE.md), [PREFLIGHT](PREFLIGHT.md), and
 [HG-105](https://github.com/bsekinaev/cudy-home-gateway/issues/52).
+
+## Optional transfer of the CI-qualified image (no VPS build)
+
+The separate hosted smoke job exports only its successfully tested
+`signum-local-staging:<exact SHA>` image, using `docker image save | gzip -n`,
+and uploads it with `SHA256SUMS` and `IMAGE.json` for three days. It does NOT
+export the container, SQLite volume, host state or runtime credentials, and
+does not publish an image to a registry. Require the exact full CI run's
+success, not just artifact availability. Download the uniquely named artifact
+over the authenticated GitHub Actions page with owner approval. Do not fetch
+arbitrary archives from links; verify the exact job/log-reported source SHA,
+image ID, compressed-file SHA-256 and size on the archive before transfer,
+then verify again after copying to the approved VPS. Treat expired/mismatched
+or incomplete artifacts as STOP.
+
+Instead of the build portion of Gate 1 on the VPS, with approved owner scope:
+from a dedicated staging directory holding the three downloaded files,
+verify their contents against the independently recorded exact CI job result:
+```bash
+sha256sum -c SHA256SUMS
+gzip -t signum-staging-image.tar.gz
+python3 -m json.tool IMAGE.json
+# Compare archive digest/size, exact source_sha, image_id, image_ref,
+# platform linux/amd64 and the two base-image digests with the successful CI log.
+# Before load, check disk headroom and that the exact tag is not already in use.
+docker image load -i signum-staging-image.tar.gz
+# Inspect the loaded tag; .Id and the revision label must exactly match
+# the approved CI evidence (not only the adjacent archive metadata).
+docker image inspect "signum-local-staging:$SIGNUM_STAGING_SOURCE" \
+  --format '{{.Id}} {{.Os}}/{{.Architecture}} {{ index .Config.Labels "org.opencontainers.image.revision" }}'
+```
+Use Gate 1's clean exact source archive, input validation, fresh unique project
+and `dc config --quiet`; do not run the build again. Then follow Gates 2–3 using
+`--pull never`. Loading the image changes the local Docker image store and
+consumes disk/CPU briefly; it requires scope-specific permission and a new site
+baseline. No site/proxy/route/credential changes. Keep expiry and artifact
+retention in mind; do not broaden access to recover an expired artifact.

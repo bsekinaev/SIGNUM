@@ -58,3 +58,36 @@ dc logs --tail 30 signum | grep -F 'Application shutdown complete.'
 dc run --rm -T --no-deps --pull never signum backup-db /data/staging.sqlite3 /data/staging-backup.sqlite3
 dc run --rm -T --no-deps --pull never signum pressure-status /data/staging.sqlite3
 echo STAGING_CONTAINER_OK
+
+# Export precisely the tested image, not its container, named volume or build context.
+artifact="${RUNNER_TEMP:?}/signum-staging-artifact"
+mkdir "$artifact"
+test "$(docker image inspect "$image" --format '{{.Id}}')" = "$image_id"
+test "$(docker image inspect "$image" --format '{{.Os}}/{{.Architecture}}')" = linux/amd64
+docker image save "$image" | gzip -n > "$artifact/signum-staging-image.tar.gz"
+gzip -t "$artifact/signum-staging-image.tar.gz"
+(
+    cd "$artifact"
+    sha256sum signum-staging-image.tar.gz > SHA256SUMS
+    sha256sum -c SHA256SUMS
+    IMAGE_ID="$image_id" IMAGE_REF="$image" python3 - <<'PY'
+import json
+import os
+from pathlib import Path
+
+metadata = {
+    "schema_version": 1,
+    "scope": "networkless_synthetic_staging",
+    "source_sha": os.environ["SIGNUM_STAGING_SOURCE"],
+    "image_id": os.environ["IMAGE_ID"],
+    "image_ref": os.environ["IMAGE_REF"],
+    "platform": "linux/amd64",
+    "python_image": os.environ["SIGNUM_STAGING_PYTHON_IMAGE"],
+    "uv_image": os.environ["SIGNUM_STAGING_UV_IMAGE"],
+    "archive_sha256": Path("SHA256SUMS").read_text().split()[0],
+    "archive_bytes": Path("signum-staging-image.tar.gz").stat().st_size,
+}
+Path("IMAGE.json").write_text(json.dumps(metadata, indent=2, sort_keys=True) + "\n")
+print(json.dumps(metadata, sort_keys=True))
+PY
+)
