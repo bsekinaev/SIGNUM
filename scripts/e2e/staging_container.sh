@@ -70,6 +70,18 @@ gzip -t "$artifact/signum-staging-image.tar.gz"
     cd "$artifact"
     sha256sum signum-staging-image.tar.gz > SHA256SUMS
     sha256sum -c SHA256SUMS
+    split -b 24M -d -a 2 signum-staging-image.tar.gz part-
+    shopt -s nullglob
+    parts=(part-*)
+    test "${#parts[@]}" = 4
+    for part in part-00 part-01 part-02 part-03; do
+        size=$(stat -c %s "$part")
+        test "$size" -gt 0
+        test "$size" -le 25165824
+    done
+    sha256sum part-00 part-01 part-02 part-03 > PARTS.sha256
+    sha256sum -c PARTS.sha256
+    test "$(cat part-00 part-01 part-02 part-03 | sha256sum | cut -d ' ' -f 1)" = "$(cut -d ' ' -f 1 SHA256SUMS)"
     IMAGE_ID="$image_id" IMAGE_REF="$image" python3 - <<'PY'
 import json
 import os
@@ -86,6 +98,10 @@ metadata = {
     "uv_image": os.environ["SIGNUM_STAGING_UV_IMAGE"],
     "archive_sha256": Path("SHA256SUMS").read_text().split()[0],
     "archive_bytes": Path("signum-staging-image.tar.gz").stat().st_size,
+    "parts": [
+        {"file": file, "bytes": Path(file).stat().st_size, "sha256": digest}
+        for digest, file in (line.split() for line in Path("PARTS.sha256").read_text().splitlines())
+    ],
 }
 Path("IMAGE.json").write_text(json.dumps(metadata, indent=2, sort_keys=True) + "\n")
 print(json.dumps(metadata, sort_keys=True))

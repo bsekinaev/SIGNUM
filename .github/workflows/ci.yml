@@ -147,13 +147,45 @@ jobs:
           persist-credentials: false
       - name: Validate, build and qualify isolated staging
         run: bash scripts/e2e/staging_container.sh
-      - name: Save exact qualified no-egress image for manual transfer
+      - name: Upload qualified image part 00
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: signum-staging-image-${{ github.event.pull_request.head.sha || github.sha }}
+          name: signum-staging-part-00-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ${{ runner.temp }}/signum-staging-artifact/part-00
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload qualified image part 01
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signum-staging-part-01-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ${{ runner.temp }}/signum-staging-artifact/part-01
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload qualified image part 02
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signum-staging-part-02-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ${{ runner.temp }}/signum-staging-artifact/part-02
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload qualified image part 03
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signum-staging-part-03-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ${{ runner.temp }}/signum-staging-artifact/part-03
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload exact qualified image manifest
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signum-staging-manifest-${{ github.event.pull_request.head.sha || github.sha }}
           path: |
-            ${{ runner.temp }}/signum-staging-artifact/signum-staging-image.tar.gz
             ${{ runner.temp }}/signum-staging-artifact/SHA256SUMS
+            ${{ runner.temp }}/signum-staging-artifact/PARTS.sha256
             ${{ runner.temp }}/signum-staging-artifact/IMAGE.json
           retention-days: 3
           compression-level: 0

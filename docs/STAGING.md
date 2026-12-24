@@ -166,26 +166,45 @@ The no-egress package deliberately cannot conduct that test. See
 ## Optional transfer of the CI-qualified image (no VPS build)
 
 The separate hosted smoke job exports only its successfully tested
-`signum-local-staging:<exact SHA>` image, using `docker image save | gzip -n`,
-and uploads it with `SHA256SUMS` and `IMAGE.json` for three days. It does NOT
-export the container, SQLite volume, host state or runtime credentials, and
-does not publish an image to a registry. Require the exact full CI run's
-success, not just artifact availability. Download the uniquely named artifact
-over the authenticated GitHub Actions page with owner approval. Do not fetch
-arbitrary archives from links; verify the exact job/log-reported source SHA,
-image ID, compressed-file SHA-256 and size on the archive before transfer,
-then verify again after copying to the approved VPS. Treat expired/mismatched
-or incomplete artifacts as STOP.
+`signum-local-staging:<exact SHA>` image, using `docker image save | gzip -n`.
+The gzip archive is split into **four separate** artifacts of no more than
+24 MiB raw bytes each, with a fifth small manifest artifact (three-day
+retention). This is compatible with a 32 MiB connector materialization cap.
+The job verifies each part and byte-for-byte reconstruction before upload.
+If the archive ever requires a different number of parts, the job fails
+closed and the upload plan must be reviewed. No redundant monolithic artifact
+is uploaded. Only the image is saved: NOT its container, SQLite volume, host
+state or runtime credentials. No registry publish.
 
-Instead of the build portion of Gate 1 on the VPS, with approved owner scope:
-from a dedicated staging directory holding the three downloaded files,
-verify their contents against the independently recorded exact CI job result:
+Require the entire exact CI run's success, not just artifact availability.
+Download the four separately named ZIPs and manifest of the SAME full source
+SHA from the same run using authorized GitHub Actions access. Verify each ZIP
+against its independently recorded GitHub artifact digest when available.
+Extract only the expected files into a dedicated new local staging directory
+(`part-00` through `part-03`, `SHA256SUMS`, `PARTS.sha256`, `IMAGE.json`).
+Reject unexpected paths, duplicates, truncated or mixed-run artifacts. Compare
+the manifest with the independently recorded exact CI job result. Reconstruct
+and verify locally before transfer; no parts or ZIPs need be copied to the
+VPS, only the checked gzip and full checksum/metadata. On a suitable approved
+local Linux machine:
+```bash
+sha256sum -c PARTS.sha256
+cat part-00 part-01 part-02 part-03 > signum-staging-image.tar.gz
+sha256sum -c SHA256SUMS
+gzip -t signum-staging-image.tar.gz
+python3 -m json.tool IMAGE.json
+```
+Compare part/checksum data, archive SHA/size, exact source_sha, image_id,
+image_ref, linux/amd64 and two base-image digests with the successful CI log.
+Verify gzip hash and size again after copying to the approved VPS. Treat
+expired/mismatched or incomplete artifacts as STOP.
+
+Instead of the build portion of Gate 1 on the VPS, with approved owner scope,
+from a dedicated staging directory holding the verified gzip/metadata:
 ```bash
 sha256sum -c SHA256SUMS
 gzip -t signum-staging-image.tar.gz
 python3 -m json.tool IMAGE.json
-# Compare archive digest/size, exact source_sha, image_id, image_ref,
-# platform linux/amd64 and the two base-image digests with the successful CI log.
 # Before load, check disk headroom and that the exact tag is not already in use.
 docker image load -i signum-staging-image.tar.gz
 # Inspect the loaded tag; .Id and the revision label must exactly match

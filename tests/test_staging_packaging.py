@@ -144,3 +144,16 @@ def test_ephemeral_artifact_contains_only_the_qualified_image() -> None:
     assert "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02" in workflow
     assert "retention-days: 3" in workflow
     assert "signum-staging-artifact/IMAGE.json" in workflow
+
+
+def test_artifact_parts_fit_connector_limit_and_are_independently_addressable() -> None:
+    script = (ROOT / "scripts" / "e2e" / "staging_container.sh").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "split -b 24M -d -a 2" in script
+    assert "PARTS.sha256" in script
+    assert "cat part-00 part-01 part-02 part-03" in script
+    assert "signum-staging-manifest-" in workflow
+    for part in range(4):
+        assert f"signum-staging-part-{part:02d}-" in workflow
+        assert f"signum-staging-artifact/part-{part:02d}" in workflow
+    assert "signum-staging-artifact/signum-staging-image.tar.gz" not in workflow
