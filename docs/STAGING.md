@@ -1,7 +1,7 @@
 # Networkless container qualification (staging only)
 
-**Status: NOT VERIFIED on Docker/VPS.** This package is a manual, local-only
-candidate for SNT-000A/A17, not a production deployment. The existing production
+**Status: exact-archive networkless staging canary PASS on CI and approved VPS, 2026-12-24.** See the [sanitized evidence receipt](STAGING_EVIDENCE_2026-12-24.md). This package is a manual, local-only
+candidate for SNT-000A and the isolation subset of A17, not a production deployment. The existing production
 ingestion guard remains in effect; the CLI starts only 127.0.0.1:8000 inside the
 container. The container has no external network, no published port, no provider
 configuration or secrets, no restart policy, and no CUDY/site dependency.
@@ -92,6 +92,69 @@ On production-connected hosts even the isolated build needs approval, resource
 budget and existing website baseline; prefer transferring a qualified image
 from the isolated build machine and verifying its identity before use.
 
+## Cross-store identity gate: classic config digest vs OCI target digest
+
+Docker's classic single-platform store identifies an image by the config JSON
+digest. Docker's containerd store identifies it by the OCI manifest/index
+target digest; this is the default for fresh Engine 29+ installations, not
+necessarily for upgraded systems. Equal tag/revision labels alone are not
+an identity proof. See [Docker's storage documentation](https://docs.docker.com/engine/storage/containerd/),
+[Moby's explanation of the ID difference](https://github.com/moby/moby/issues/51934)
+and the [OCI descriptor API additions](https://docs.docker.com/engine/release-notes/28/).
+
+Before transfer/load, independently verify the full CI artifact provenance
+and compressed archive hash. On the isolated transfer machine (not the small
+shared VPS), inspect the archive as data, without executing or extracting
+arbitrary paths. Record only sanitized identities:
+
+1. Require one reviewed image reference/target platform, no ambiguous
+   extra images or descriptor paths. Bind the Docker archive manifest's config
+   entry to the expected CI config digest; sha256 the actual config JSON bytes.
+2. For the OCI layout, verify the selected manifest descriptor's digest and
+   byte length against the actual manifest bytes, then verify its referenced
+   config descriptor/hash/size matches the same config whose hash equals the
+   CI config ID. Require linux/amd64 as intended, exact revision label, and
+   matching runtime config. If target is an index rather than a single
+   manifest, require a separately reviewed unambiguous platform-selection
+   proof; do not treat an index digest as the platform manifest.
+3. Verify every ordered manifest layer descriptor against its blob: hash
+   exact stored bytes and validate length/media type; compute each ordered
+   uncompressed layer-tar SHA-256 according to its declared encoding and
+   compare with the config's ordered rootfs.diff_ids. Refuse unsupported
+   encoding, omissions, repeats that fail the ordered comparison, malformed
+   descriptors or hash/size mismatch. Record expected vs actual count.
+4. On the approved target after loading only this image, use read-only Docker
+   info/inspect to establish which image store is active. Check target platform,
+   revision, runtime config, and complete ordered RootFS diff-ID list against
+   the verified config. Classic: require loaded .Id = verified config digest.
+   Tested containerd single-manifest target: require .Id and .Descriptor.digest
+   equal the verified OCI manifest digest; descriptor media type/size must
+   match, and the digest-qualified reference must resolve to that same target.
+   The OCI manifest's config.digest must equal the independently verified CI
+   config digest. RepoDigest and revision corroborate this, never replace it.
+   Do not switch stores, pull, rebuild, retag or replace the reviewed image to
+   make displayed IDs equal. Set `VERIFIED_HOST_IMAGE_ID` only after all checks
+   succeed; it is the observed content-addressed target identity, not an
+   assumed CI ID. Set `VERIFIED_STORE_KIND` to `classic` or
+   `containerd-manifest` based on the verified store. For containerd also set
+   `VERIFIED_HOST_MANIFEST_DIGEST` to the verified platform manifest digest
+   (not a label or a digest obtained only from the loaded tag). Any unexplained
+   discrepancy = STOP.
+5. Recheck exact tag resolution against that saved host identity before every
+   start; use `--no-build --pull never`. For the containerd store additionally
+   require `docker inspect "$CID" --format '{{json .ImageManifestDescriptor}}'`
+   to identify the same verified platform-specific manifest on the running
+   container. Classic may not expose that field; verify the container .Image
+   equals the config ID. In both paths require verified platform/revision,
+   network, user, limits and local-only health, and compare the existing site
+   baseline before and after the canary. Missing/ambiguous identity or scope
+   evidence = STOP, stop only this candidate service if already started.
+
+This explicit equivalence check preserves the exact image gate across storage
+representations; it does not permit a different config, layer, manifest,
+platform or image. Do not copy raw Docker output with host paths or IDs of
+unrelated containers into shared reports.
+
 ## Gate 2 — one-shot opt-in canary, isolated only
 
 Use the **same shell/project** from Gate 1. Create a fresh DB only inside the
@@ -104,17 +167,38 @@ Memory 256 MiB, 0.5 CPU, 64 PIDs and 20 MiB approximate rotated log budget are
 initial LAB limits, not VPS capacity evidence.
 
 ```bash
+# Fail before creating any container if the identity gate has not passed.
+: "${VERIFIED_HOST_IMAGE_ID:?verified host identity required}"
+: "${VERIFIED_STORE_KIND:?verified image store required}"
+case "$VERIFIED_STORE_KIND" in
+  classic) ;;
+  containerd-manifest)
+    : "${VERIFIED_HOST_MANIFEST_DIGEST:?verified OCI manifest required}"
+    test "$VERIFIED_HOST_IMAGE_ID" = "$VERIFIED_HOST_MANIFEST_DIGEST"
+    test "$(docker image inspect "$IMAGE" --format '{{.Descriptor.Digest}}')" = "$VERIFIED_HOST_MANIFEST_DIGEST"
+    ;;
+  *) echo 'Unknown image store: STOP' >&2; exit 1 ;;
+esac
+test "$(docker image inspect "$IMAGE" --format '{{.Id}}')" = "$VERIFIED_HOST_IMAGE_ID"
 # Explicit prebuilt image, no pull or --build, no service dependencies.
 dc run --rm -T --no-deps --pull never --entrypoint python signum -c \
   'import os,pathlib; p=pathlib.Path("/data"); assert os.getuid()==10001 and os.access(p,os.W_OK) and not list(p.iterdir())'
 dc run --rm -T --no-deps --pull never signum init-db /data/staging.sqlite3
+test "$(docker image inspect "$IMAGE" --format '{{.Id}}')" = "$VERIFIED_HOST_IMAGE_ID"
 dc up -d --no-build --pull never --wait --wait-timeout 60 signum
 CID=$(dc ps -q signum)
 test -n "$CID"
 test "$(docker inspect "$CID" --format '{{.HostConfig.NetworkMode}}')" = none
 test "$(docker inspect "$CID" --format '{{.Config.User}}')" = 10001:10001
 test "$(docker inspect "$CID" --format '{{.HostConfig.ReadonlyRootfs}}')" = true
-test "$(docker inspect "$CID" --format '{{.Image}}')" = "$(docker image inspect "$IMAGE" --format '{{.Id}}')"
+test "$(docker inspect "$CID" --format '{{.Image}}')" = "$VERIFIED_HOST_IMAGE_ID"
+test "$(docker image inspect "$IMAGE" --format '{{.Id}}')" = "$VERIFIED_HOST_IMAGE_ID"
+if test "$VERIFIED_STORE_KIND" = containerd-manifest; then
+  test "$(docker inspect "$CID" --format '{{.ImageManifestDescriptor.Digest}}')" = "$VERIFIED_HOST_MANIFEST_DIGEST"
+fi
+test "$(docker inspect "$CID" --format '{{.HostConfig.Memory}}')" = 268435456
+test "$(docker inspect "$CID" --format '{{.HostConfig.NanoCpus}}')" = 500000000
+test "$(docker inspect "$CID" --format '{{.HostConfig.PidsLimit}}')" = 64
 test -z "$(docker port "$CID")"
 dc exec -T signum python -c \
   'import json,urllib.request; base="http://127.0.0.1:8000"; assert json.load(urllib.request.urlopen(base+"/health/live", timeout=2))=={"status":"ok","scope":"api_process"}; assert json.load(urllib.request.urlopen(base+"/health/ready",timeout=2))=={"status":"ready","reason":"local_ingestion_only"}; print("STAGING_HTTP_OK")'
@@ -207,10 +291,13 @@ gzip -t signum-staging-image.tar.gz
 python3 -m json.tool IMAGE.json
 # Before load, check disk headroom and that the exact tag is not already in use.
 docker image load -i signum-staging-image.tar.gz
-# Inspect the loaded tag; .Id and the revision label must exactly match
-# the approved CI evidence (not only the adjacent archive metadata).
+# Inspect the loaded tag; apply the cross-store identity gate above.
+# Docker containerd targets may be manifest digests, while the CI classic
+# image ID is the config digest. Require the proven binding, not equality
+# between unlike digest types. Inspect .Descriptor when exposed by the store.
 docker image inspect "signum-local-staging:$SIGNUM_STAGING_SOURCE" \
-  --format '{{.Id}} {{.Os}}/{{.Architecture}} {{ index .Config.Labels "org.opencontainers.image.revision" }}'
+  --format '{{.Id}} {{.Os}}/{{.Architecture}} {{ index .Config.Labels "org.opencontainers.image.revision" }} {{json .Descriptor}}'
+# Do not proceed until VERIFIED_HOST_IMAGE_ID is set from the verified host target.
 ```
 Use Gate 1's clean exact source archive, input validation, fresh unique project
 and `dc config --quiet`; do not run the build again. Then follow Gates 2–3 using
@@ -244,8 +331,13 @@ SMTP config created in a new temporary directory, supervised SMTP/TLS
 connection to the loopback sink, 451/backoff and acceptance, independent
 database ownership, recovery and graceful shutdown. The runner's
 `STAGING_SMTP_LOOPBACK_OK` is emitted only after the existing six
-DEL-E2E assertions complete. Docker result is pending the exact hosted CI
-run; host E2E and static configuration checks do not substitute for it.
+DEL-E2E assertions complete. The exact PR #37 candidate
+`449f6ff30d92c78a6f950ea639050e14f1c2c128` passed [CI #109](https://github.com/bsekinaev/SIGNUM/actions/runs/51597695182)
+(all five jobs), including [the hosted image job](https://github.com/bsekinaev/SIGNUM/actions/runs/51597695182/job/159478417587)
+with DEL-E2E-01..06 and `STAGING_SMTP_LOOPBACK_OK`. Host E2E and static
+checks do not substitute for this packaged result. The integrated candidate
+requires its own exact-SHA CI; the earlier VPS receipt applies only to its
+identified PR #35 archive.
 
 This validates packaged wiring only. Actual Gmail/Telegram credentials,
 external egress, provider acceptance and inbox/mobile delivery are not
