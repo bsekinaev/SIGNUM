@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 
@@ -5,6 +6,7 @@ from fastapi import FastAPI, Response, status
 from pydantic import BaseModel
 
 from signum.ingestion import install_ingestion
+from signum.protocol.models import ProtocolError
 from signum.providers.config import configured_providers
 from signum.runtime import LocalRuntime
 from signum.settings import Settings
@@ -88,6 +90,24 @@ def create_app(
         response.status_code = 200
         reason = "local_ingestion_only" if runtime.delivery is None else "local_delivery_enabled"
         return ReadyResponse(status="ready", reason=reason)
+
+    @app.get(
+        "/health/coverage",
+        response_model=ReadyResponse,
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+    )
+    async def coverage(response: Response) -> ReadyResponse:
+        response.headers["Cache-Control"] = "no-store"
+        if runtime is None or not await runtime.ready():
+            return ReadyResponse(reason="monitoring_unavailable")
+        try:
+            gap = await asyncio.to_thread(runtime.store.coverage_gap)
+        except ProtocolError:
+            return ReadyResponse(reason="coverage_unavailable")
+        if gap is not None:
+            return ReadyResponse(reason=gap)
+        response.status_code = 200
+        return ReadyResponse(status="ok", reason="no_recorded_history_gap")
 
     if config.enable_local_ingest:
         install_ingestion(app, lambda: runtime)

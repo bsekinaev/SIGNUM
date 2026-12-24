@@ -9,9 +9,8 @@ from sqlalchemy import Connection
 from signum.protocol.admission import Receipt
 from signum.protocol.models import Heartbeat, KnownObservation, Observations, ProtocolError
 from signum.storage.components import observe, reset_streaks
-from signum.storage.incidents import CATEGORY, record_reachability
 from signum.storage.ordered_samples import record_ordered
-from signum.storage.retention import prune_completed
+from signum.storage.reachability_history import open_outage, promote, recover_outage
 from signum.storage.sql import execute, row
 
 SUSPECT_AFTER_MS = 60_000
@@ -67,41 +66,6 @@ def reset_epoch(conn: Connection, epoch: str, now: int, previous_epoch: str | No
     reset_streaks(conn)
 
 
-def _event(
-    conn: Connection, gateway_id: str, outage_id: str, kind: str, epoch: str, now: int
-) -> None:
-    count = row(
-        conn,
-        "SELECT count(*) AS n FROM reachability_events WHERE gateway_id=:id",
-        id=gateway_id,
-    )
-    if count is None:
-        raise ProtocolError("UNAVAILABLE")
-    if int(count["n"]) >= MAX_REACHABILITY_EVENTS:
-        prune_completed(conn, gateway_id, CATEGORY, epoch, now)
-        remaining = row(
-            conn,
-            "SELECT count(*) AS n FROM reachability_events WHERE gateway_id=:id",
-            id=gateway_id,
-        )
-        if remaining is None or int(remaining["n"]) >= MAX_REACHABILITY_EVENTS:
-            # Never silently discard an unconsumed reachability transition.
-            raise ProtocolError("UNAVAILABLE")
-    execute(
-        conn,
-        """
-        INSERT INTO reachability_events(gateway_id,outage_id,kind,epoch,observed_ms)
-        VALUES (:id,:outage,:kind,:epoch,:now)
-        """,
-        id=gateway_id,
-        outage=outage_id,
-        kind=kind,
-        epoch=epoch,
-        now=now,
-    )
-    record_reachability(conn, gateway_id, outage_id, kind, epoch, now)
-
-
 def evaluate_deadline(conn: Connection, gateway_id: str, epoch: str, now: int) -> None:
     current = row(
         conn,
@@ -124,11 +88,13 @@ def evaluate_deadline(conn: Connection, gateway_id: str, epoch: str, now: int) -
         raise ProtocolError("CLOCK_INVALID")
     state = current["state"]
     outage = current["outage_id"]
+    if outage is not None:
+        promote(conn, gateway_id, str(outage), epoch, now, MAX_REACHABILITY_EVENTS)
     if elapsed >= LOST_AFTER_MS:
         reset_streaks(conn, gateway_id)
         if outage is None:
             outage = secrets.token_hex(16)
-            _event(conn, gateway_id, outage, "LOST", epoch, now)
+            open_outage(conn, gateway_id, outage, epoch, now, MAX_REACHABILITY_EVENTS)
         execute(
             conn,
             """
@@ -305,7 +271,7 @@ def on_heartbeat(
     state = "ONLINE"
     if outage is not None:
         if current["state"] == "RECOVERING" and current["recovery_count"] == 1:
-            _event(conn, gateway, str(outage), "RECOVERED", epoch, now)
+            recover_outage(conn, gateway, str(outage), epoch, now, MAX_REACHABILITY_EVENTS)
             outage = None
         else:
             state = "RECOVERING"

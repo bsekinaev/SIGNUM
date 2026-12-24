@@ -11,7 +11,7 @@ from pathlib import Path
 
 from signum.storage.owner import DatabaseOwner
 
-REVISION = "0011_component_pressure"
+REVISION = "0012_reachability_pressure"
 COPY_TIMEOUT_SECONDS = 30.0
 
 

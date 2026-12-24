@@ -271,16 +271,48 @@ def test_correlation_migration_preserves_existing_leases(tmp_path: Path) -> None
     engine = database_engine(tmp_path / "correlation-upgrade.sqlite3")
     try:
         migrate(engine, "0007_ordered_samples")
-        clock = Clock()
-        store = AdmissionStore.activate(engine, clock)
-        store.provision(GATEWAY)
-        clock.now += 100_000
-        store.watchdog_tick()
-        queue = DeliveryQueue(store)
-        telegram = queue.claim("telegram")
-        email = queue.claim("email")
-        assert telegram is not None and email is not None
-        assert queue.finish(telegram, Result("RETRY", 90_000))
+        # Seed the durable 0007 contract, not today's watchdog against an old schema.
+        # Distinct states exercise both outbox migration and preservation of a live lease.
+        epoch = "old-epoch"
+        email = Lease(9, "test-email-lease", "email", GATEWAY, "WAN_DOWN", "ep", "OPEN", 1)
+        with engine.begin() as conn:
+            conn.exec_driver_sql("INSERT INTO admission_epoch VALUES (1,?,100)", (epoch,))
+            conn.exec_driver_sql(
+                "INSERT INTO gateways(gateway_id,credential_digest,generation,enabled) "
+                "VALUES (?,zeroblob(32),1,1)",
+                (GATEWAY,),
+            )
+            conn.exec_driver_sql(
+                "INSERT INTO incidents(incident_id,gateway_id,category,episode_id,state,"
+                "opened_epoch,opened_ms) VALUES (1,?,'WAN_DOWN','ep','OPEN',?,100)",
+                (GATEWAY, epoch),
+            )
+            conn.exec_driver_sql(
+                "INSERT INTO incident_events(event_id,incident_id,kind,epoch,observed_ms) "
+                "VALUES (7,1,'OPEN',?,100)",
+                (epoch,),
+            )
+            conn.exec_driver_sql(
+                "INSERT INTO notification_outbox(outbox_id,event_id,channel,state,attempt_count,"
+                "schedule_epoch,due_ms,delay_ms) VALUES (8,7,'telegram','RETRY',1,?,90100,90000)",
+                (epoch,),
+            )
+            conn.exec_driver_sql(
+                "INSERT INTO notification_outbox(outbox_id,event_id,channel,state,attempt_count,"
+                "lease_epoch,lease_until_ms,lease_token) VALUES (9,7,'email','INFLIGHT',1,?,?,?)",
+                (epoch, 100 + LEASE_MS, email.token),
+            )
+            conn.exec_driver_sql(
+                "INSERT INTO delivery_attempts(outbox_id,attempt_no,lease_token,epoch,started_ms,"
+                "finished_epoch,finished_ms,outcome) VALUES (8,1,'test-tg-lease',?,100,?,100,"
+                "'RETRY'),(9,1,?,?,100,NULL,NULL,'INFLIGHT')",
+                (epoch, epoch, email.token, epoch),
+            )
+            conn.exec_driver_sql(
+                "INSERT INTO delivery_channel_pause(channel,epoch,until_ms,delay_ms) "
+                "VALUES ('telegram',?,90100,90000)",
+                (epoch,),
+            )
         with engine.connect() as conn:
             outbox_sql = "SELECT * FROM notification_outbox ORDER BY outbox_id"
             attempts_sql = "SELECT * FROM delivery_attempts ORDER BY attempt_id"
@@ -293,6 +325,7 @@ def test_correlation_migration_preserves_existing_leases(tmp_path: Path) -> None
             assert conn.exec_driver_sql(attempts_sql).all() == attempts
             assert conn.exec_driver_sql("SELECT * FROM delivery_channel_pause").all() == pauses
             assert conn.exec_driver_sql("PRAGMA foreign_key_check").all() == []
+        queue = DeliveryQueue(AdmissionStore(engine, epoch, Clock()))
         assert queue.finish(email, Result("ACCEPTED"))
     finally:
         engine.dispose()

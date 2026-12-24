@@ -20,8 +20,14 @@ New epoch resets current evidence, retains identity ledger and open outage ID, r
 
 Known samples use conservative expiry; same identity cannot extend expiry, be counted twice or reappear after supersession, boot change or epoch change. Conflicting identity gives UNKNOWN; missing/expired evidence never reports OK. LAN stays UNKNOWN until an independent evidence adapter exists. Explicit unknown/stale overwrites current evidence. A trustworthy agent must keep identities stable, rotate IDs for new context and invalidate observations on changes; actual CUDY integration remains #7.
 
-Bounded MVP policy: 64 registered gateways, 300000 identity rows and 4096 reachability events per gateway. At identity cap, transport can continue, new component evidence is UNKNOWN and saturation flag is set; no eviction/replay loophole. At event cap transition fails closed (UNAVAILABLE), not silent deletion. No automatic pruning until safe retention and durable incident consumer design; measured storage budget, recovery/compaction policy and external saturation alert are release blockers. No real disk-full/power-loss/restore or OpenWrt LAB evidence yet.
+Bounded MVP policy: 64 registered gateways, 300000 identity rows and 4096 reachability events per gateway. At identity cap, transport can continue, new component evidence is UNKNOWN and saturation flag is set; no eviction/replay loophole. In slice 2 (migration 0002), the reachability event cap rejected the transition with `UNAVAILABLE` rather than silently deleting history. Later migrations supersede that capacity behavior; see the current reachability pressure contract below. Physical storage failure and OpenWrt lab evidence are separate release gates.
 
 
 ## SNT-030A
 See [Incident Engine and Outbox](INCIDENTS.md) for the next migration and current delivery limitations.
+
+## Current reachability pressure — migration 0012 (candidate)
+
+New detailed outages reserve two entries (LOST and RECOVERED) under the 4096-event per-gateway cap. When safe compaction cannot free both slots, the watchdog still records LOST and its original identity/time in a bounded one-row-per-gateway reserve. It creates no detailed event or notification intent unless that outage is promoted. Two fresh beats still restore reachability; if the history is still full, recovery increments the durable `unrecorded_recoveries` counter, clears the reserve, and leaves `/health/coverage` at 503 to show the history gap. Old pending intents are preserved.
+
+Reaching the logical cap is not a failed database write. A database write failure, including failure to record the deferred recovery, rolls back the transaction and returns `UNAVAILABLE` for ingest; the prior outage and last-seen timestamp remain unchanged. See [REL-001 slice 4 / REL-006 acceptance](ACCEPTANCE.md#rel-001-slice-4--rel-006--critical-reachability-pressure-candidate) for promotion timing, the legacy last-slot recovery exception, and remaining release gates. Local coverage status is not evidence that an alert reached a recipient.

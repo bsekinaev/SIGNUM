@@ -1,0 +1,10 @@
+**
+!pyproject.toml
+!uv.lock
+!.python-version
+!README.md
+!src/
+!src/**
+!deploy/
+!deploy/staging/
+!deploy/staging/Dockerfile

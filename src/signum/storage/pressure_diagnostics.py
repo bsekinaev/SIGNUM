@@ -24,7 +24,7 @@ def pressure_snapshot(path: Path) -> list[dict[str, str | int]]:
             conn.execute("PRAGMA query_only=ON")
             conn.execute("BEGIN")
             if conn.execute("SELECT version_num FROM alembic_version").fetchall() != [
-                ("0011_component_pressure",)
+                ("0012_reachability_pressure",)
             ]:
                 raise PressureDiagnosticsError("pressure diagnostics unavailable")
             counts = {
@@ -58,6 +58,13 @@ def pressure_snapshot(path: Path) -> list[dict[str, str | int]]:
                     "SELECT gateway_id,category,deferred_count FROM component_pressure"
                 )
             }
+            reachability = {
+                gateway: (opened, promoted, missed, active)
+                for gateway, opened, promoted, missed, active in conn.execute("""
+                    SELECT gateway_id,deferred_opens,promoted_opens,unrecorded_recoveries,
+                        outage_id IS NOT NULL FROM reachability_pressure
+                """)
+            }
             result: list[dict[str, str | int]] = []
             for gateway, enabled in conn.execute(
                 "SELECT gateway_id,enabled FROM gateways ORDER BY gateway_id"
@@ -67,6 +74,11 @@ def pressure_snapshot(path: Path) -> list[dict[str, str | int]]:
                     units = events.get(gateway, 0) if category == CATEGORY else retained
                     limit = (
                         MAX_REACHABILITY_EVENTS if category == CATEGORY else MAX_COMPONENT_EPISODES
+                    )
+                    delayed, promoted, missed, active = (
+                        reachability.get(gateway, (0, 0, 0, 0))
+                        if category == CATEGORY
+                        else (0, 0, 0, 0)
                     )
                     result.append(
                         {
@@ -80,6 +92,10 @@ def pressure_snapshot(path: Path) -> list[dict[str, str | int]]:
                             "capacity_limit": limit,
                             "at_capacity": int(units >= limit),
                             "deferred_thresholds": deferred.get((gateway, category), 0),
+                            "deferred_outages": delayed,
+                            "promoted_outages": promoted,
+                            "unrecorded_recoveries": missed,
+                            "active_deferred_outage": active,
                         }
                     )
             return result
