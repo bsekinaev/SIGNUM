@@ -2,6 +2,8 @@
 
 import json
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import time
 from contextlib import closing
@@ -62,6 +64,18 @@ def recover(lab: Lab) -> None:
     assert lab.query("SELECT state,outage_id FROM reachability") == [("ONLINE", None)]
 
 
+def assert_observation(expected: str) -> None:
+    result = subprocess.run(
+        [sys.executable, "-I", str(Path(__file__).with_name("coverage_observer.py"))],
+        env={},
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=True,
+    )
+    assert json.loads(result.stdout) == {"state": expected}
+
+
 def run(lab: Lab, restored: Lab) -> None:
     lab.setup()
     seed(lab)
@@ -69,6 +83,8 @@ def run(lab: Lab, restored: Lab) -> None:
     assert len(original) == CAP * 2
     lab.launch()
     assert lab.request("/health/coverage")[0] == 200
+    assert_observation("NO_RECORDED_GAP")
+    report("META-E2E-01", boundary="independent loopback observer sees no recorded gap")
     lab.beat(lab.session(), 1, None)
     seen = lab.query("SELECT last_seen_ms FROM gateways")[0][0]
     lab.wait_state("LOST", 110)
@@ -86,6 +102,8 @@ def run(lab: Lab, restored: Lab) -> None:
         503,
         {"status": "not_ready", "reason": "reachability_history_gap"},
     )
+    assert_observation("COVERAGE_GAP")
+    report("META-E2E-02", boundary="ready 200 with coverage 503 is not a service outage")
     status = json.loads(lab.cli("pressure-status", str(lab.db)))
     reach = next(item for item in status["categories"] if item["category"] == "REACHABILITY_LOST")
     assert reach["active_deferred_outage"] == 1 and reach["at_capacity"] == 1
@@ -93,8 +111,11 @@ def run(lab: Lab, restored: Lab) -> None:
     report("RET-E2E-07", initial=CAP, detection_ms=detected[1] - seen, preserved_pending=True)
 
     lab.kill()
+    assert_observation("CONNECTION_REFUSED")
+    report("META-E2E-03", boundary="independent observer detects refused connection")
     assert lab.cli("backup-db", str(lab.db), str(restored.db)) == "BACKUP_VERIFIED"
     lab.launch()
+    assert_observation("COVERAGE_GAP")
     assert lab.query("SELECT outage_id FROM reachability") == [(outage,)]
     recover(lab)
     assert lab.query(
@@ -104,6 +125,8 @@ def run(lab: Lab, restored: Lab) -> None:
     assert lab.query("SELECT * FROM notification_outbox ORDER BY outbox_id") == original
     assert lab.request("/health/ready")[0] == 200
     assert lab.request("/health/coverage")[0] == 503
+    assert_observation("COVERAGE_GAP")
+    report("META-E2E-04", boundary="service recovery does not erase historical coverage gap")
     assert lab.query("PRAGMA foreign_key_check") == []
     report("RET-E2E-08", boundary="real restart and two fresh beats, missed detail remains visible")
     lab.kill()
@@ -133,6 +156,8 @@ def run(lab: Lab, restored: Lab) -> None:
         "FROM reachability_pressure"
     ) == [(1, 1, 0, None)]
     assert restored.request("/health/coverage")[0] == 200
+    assert_observation("NO_RECORDED_GAP")
+    report("META-E2E-05", boundary="isolated promotion resolves active marker, not delivery")
     recover(restored)
     assert restored.query("SELECT count(*) FROM reachability_events") == [(CAP,)]
     assert restored.query("PRAGMA integrity_check") == [("ok",)]
