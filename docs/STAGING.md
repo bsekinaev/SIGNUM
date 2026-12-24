@@ -218,3 +218,36 @@ and `dc config --quiet`; do not run the build again. Then follow Gates 2–3 usi
 consumes disk/CPU briefly; it requires scope-specific permission and a new site
 baseline. No site/proxy/route/credential changes. Keep expiry and artifact
 retention in mind; do not broaden access to recover an expired artifact.
+
+## Packaged SMTP/TLS wiring (hosted LAB candidate)
+
+The previous networkless package at `ec5f48678527355309a411901bee5890e2d56dd4`
+passed [CI #106, all five jobs](https://github.com/bsekinaev/SIGNUM/actions/runs/51593543085).
+The next gate reuses the already existing `scripts/e2e/smtp_delivery.py`
+DEL-E2E-01..06 tests in a separate disposable **networkless** container on
+the GitHub-hosted runner, before exporting that job's qualified image ID.
+It is not a new provider, deployment target or live sender.
+
+The runner generates an ephemeral self-signed loopback TLS certificate and
+throwaway key. The only host inputs mounted into the test container are
+the read-only E2E scripts and that synthetic TLS fixture. No actual
+credentials, existing DB, service volume or external network are mounted.
+The same non-root UID/GID 10001, read-only root filesystem, dropped
+capabilities, resource limits and loopback-only network apply. Existing
+runtime files, Dockerfile, lock, Compose manifest and production ingestion
+guard are unchanged. The source revision label tracks the current candidate;
+the existing image is not rebuilt as a special testing image, and these
+fixtures are excluded from the exported build context and archive.
+
+The test exercises actual installed CLI ingestion, restricted synthetic
+SMTP config created in a new temporary directory, supervised SMTP/TLS
+connection to the loopback sink, 451/backoff and acceptance, independent
+database ownership, recovery and graceful shutdown. The runner's
+`STAGING_SMTP_LOOPBACK_OK` is emitted only after the existing six
+DEL-E2E assertions complete. Docker result is pending the exact hosted CI
+run; host E2E and static configuration checks do not substitute for it.
+
+This validates packaged wiring only. Actual Gmail/Telegram credentials,
+external egress, provider acceptance and inbox/mobile delivery are not
+tested or authorized by this fixture. Do not enable production ingestion,
+publish an ingress port, or change CUDY/site/VPS to run this gate.

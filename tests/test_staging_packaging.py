@@ -157,3 +157,27 @@ def test_artifact_parts_fit_connector_limit_and_are_independently_addressable() 
         assert f"signum-staging-part-{part:02d}-" in workflow
         assert f"signum-staging-artifact/part-{part:02d}" in workflow
     assert "signum-staging-artifact/signum-staging-image.tar.gz" not in workflow
+
+
+def test_container_delivery_uses_exact_qualified_image_without_egress() -> None:
+    script = (ROOT / "scripts/e2e/staging_container.sh").read_text(encoding="utf-8")
+    start = script.index("docker run --rm --pull never --network none")
+    end = script.index("STAGING_SMTP_LOOPBACK_OK", start)
+    call = script[start:end]
+    assert " --read-only " in call
+    assert "--user 10001:10001" in call
+    assert '--entrypoint python "$image_id"' in call
+    assert "dst=/fixture/scripts/e2e,readonly" in call
+    assert "dst=/fixture-tls,readonly" in call
+    assert 'main(Path("/fixture-tls"))' in call
+    assert "socket.if_nameindex()" in call
+    assert "--privileged" not in call and "--publish" not in call
+    assert "SIGNUM_EMAIL_SECRET_FILE" not in call
+    assert script.index("STAGING_SMTP_LOOPBACK_OK") < script.index("docker image save")
+
+
+def test_fixture_not_in_runtime_build_context() -> None:
+    dockerfile = (PACKAGE / "Dockerfile").read_text(encoding="utf-8")
+    assert "smtp_delivery.py" not in dockerfile
+    assert "fixture-tls" not in dockerfile
+    assert "scripts/" not in (ROOT / ".dockerignore").read_text(encoding="utf-8")

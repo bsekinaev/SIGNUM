@@ -95,34 +95,37 @@ def wait_sql(lab: Lab, statement: str, expected: object, timeout: float = 25.0) 
     raise AssertionError("durable delivery state did not match")
 
 
-def main() -> None:
+def main(fixture_tls: Path | None = None) -> None:
     with tempfile.TemporaryDirectory(prefix="signum-smtp-e2e-") as directory:
         path = Path(directory)
-        cert = path / "cert.pem"
-        key = path / "key.pem"
-        subprocess.run(
-            [
-                "openssl",
-                "req",
-                "-x509",
-                "-newkey",
-                "rsa:2048",
-                "-nodes",
-                "-days",
-                "1",
-                "-subj",
-                "/CN=127.0.0.1",
-                "-addext",
-                "subjectAltName=IP:127.0.0.1",
-                "-keyout",
-                str(key),
-                "-out",
-                str(cert),
-            ],
-            check=True,
-            capture_output=True,
-            timeout=30,
-        )
+        # Hosted Docker test supplies ephemeral, synthetic TLS files generated
+        # on the runner; the production image need not contain the openssl CLI.
+        cert = (fixture_tls or path) / "cert.pem"
+        key = (fixture_tls or path) / "key.pem"
+        if fixture_tls is None:
+            subprocess.run(
+                [
+                    "openssl",
+                    "req",
+                    "-x509",
+                    "-newkey",
+                    "rsa:2048",
+                    "-nodes",
+                    "-days",
+                    "1",
+                    "-subj",
+                    "/CN=127.0.0.1",
+                    "-addext",
+                    "subjectAltName=IP:127.0.0.1",
+                    "-keyout",
+                    str(key),
+                    "-out",
+                    str(cert),
+                ],
+                check=True,
+                capture_output=True,
+                timeout=30,
+            )
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(cert, key)
         with Sink(context) as sink:
