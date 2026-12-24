@@ -130,3 +130,20 @@ jobs:
 
       - name: Execute correlated notification receipt qualification
         run: uv run --locked python scripts/e2e/correlation.py
+
+  staging-container:
+    name: Networkless staging container (synthetic)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SIGNUM_STAGING_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+      # Exact Linux/amd64 manifests from the official registries, 2026-12-24.
+      SIGNUM_STAGING_PYTHON_IMAGE: python:3.13.18-slim-bookworm@sha256:2250ab58be81eeb3fc8bf1aed26c0cf3f3067a82646d2d769e032613e7432d7f
+      SIGNUM_STAGING_UV_IMAGE: ghcr.io/astral-sh/uv:0.10.0@sha256:be9de3400e4a2046a9de5b065d2128284bf848ff857326bfc4dd372fc2c22639
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Validate, build and qualify isolated staging
+        run: bash scripts/e2e/staging_container.sh
