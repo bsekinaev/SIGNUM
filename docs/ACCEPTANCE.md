@@ -302,3 +302,36 @@ No provider receipt is claimed from the fixture relief. Clock-driven
 regression checks promotion after actual queue settlement API, 30s retry
 boundary, and legacy recovery slot. No real router or VPS deployment.
 Candidate CI pending.
+
+### SNT-040A — independent coverage observation (LAB-only candidate)
+
+The previous reachability-pressure candidate `d29c3d4ea6fe090e3e0627b3fadcb67a3452344c`
+passed [CI #102, all four jobs](https://github.com/bsekinaev/SIGNUM/actions/runs/50693144439).
+The new slice extends its existing pressure E2E; it does not introduce a
+production monitor, scheduler or notification channel.
+
+The LAB harness starts a separate one-shot Python process with an empty
+environment. The process reads only the two aggregate, unauthenticated
+loopback HTTP endpoints; it does not inspect SQLite, use credentials,
+acknowledge or clear gaps, restart SIGNUM, or send messages.
+
+| Case | Expected observation |
+| --- | --- |
+| META-E2E-01 | Ready 200, coverage 200: no recorded gap |
+| META-E2E-02 | Ready 200, coverage 503: recorded gap, not service outage |
+| META-E2E-03 | Both TCP connections refused after the harness stops the process |
+| META-E2E-04 | Restart and two fresh beats: ready again; historical gap still visible |
+| META-E2E-05 | Isolated snapshot promotion: no recorded gap; not delivery evidence |
+
+Unexpected or ambiguous responses, per-socket timeouts and mixed transport
+observations are UNKNOWN. The LAB harness enforces a separate 15-second
+process deadline and fails the test if it is exceeded. The two HTTP reads
+are sequential, not an atomic health snapshot. A successful observer exit
+means only that it reported a
+classification, not that SIGNUM is healthy. The fixture still verifies
+the full pending-history cap, intact pending intents and original outage
+identity/time. No new fault duration or redundant watchdog wait is added.
+
+External metamonitor deployment, independent alert delivery, operator
+reconciliation of historical gaps, direct-WAN reachability, VPS/Compose
+isolation and owner-approved LIVE tests remain pending under #1, #8 and #9.
