@@ -59,6 +59,26 @@ dc run --rm -T --no-deps --pull never signum backup-db /data/staging.sqlite3 /da
 dc run --rm -T --no-deps --pull never signum pressure-status /data/staging.sqlite3
 echo STAGING_CONTAINER_OK
 
+# Reuse the already-qualified image ID and existing real SMTP E2E on loopback.
+# TLS material is generated on the hosted runner, never included in the image.
+fixture_tls="$stage/smtp-tls-fixture"
+mkdir -m 0755 "$fixture_tls"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 \
+    -addext subjectAltName=IP:127.0.0.1 \
+    -keyout "$fixture_tls/key.pem" -out "$fixture_tls/cert.pem" > /dev/null 2>&1
+# Throwaway test-only key, made readable by the non-root container user.
+chmod 0444 "$fixture_tls/key.pem" "$fixture_tls/cert.pem"
+test "$(docker image inspect "$image" --format '{{.Id}}')" = "$image_id"
+docker run --rm --pull never --network none --read-only --init \
+    --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges:true \
+    --cpus .5 --memory 256m --memory-swap 256m --pids-limit 64 \
+    --tmpfs /tmp:size=16m,mode=1777 \
+    --mount "type=bind,src=$stage/scripts/e2e,dst=/fixture/scripts/e2e,readonly" \
+    --mount "type=bind,src=$fixture_tls,dst=/fixture-tls,readonly" \
+    --entrypoint python "$image_id" -c \
+    'import os,socket,sys; from pathlib import Path; assert os.getuid()==os.getgid()==10001; assert {name for _,name in socket.if_nameindex()}=={"lo"}; sys.path.insert(0,"/fixture/scripts/e2e"); from smtp_delivery import main; main(Path("/fixture-tls"))'
+echo STAGING_SMTP_LOOPBACK_OK
+
 # Export precisely the tested image, not its container, named volume or build context.
 artifact="${RUNNER_TEMP:?}/signum-staging-artifact"
 mkdir "$artifact"
